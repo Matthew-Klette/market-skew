@@ -6,7 +6,7 @@ import datetime as dt
 import sys
 from pathlib import Path
 
-from . import gate, holdings, scan, seed, store, system
+from . import broker, gate, holdings, scan, seed, store, system
 
 ROOT = Path(__file__).resolve().parent.parent
 def _python() -> str:
@@ -75,6 +75,7 @@ def cmd_picks(_args) -> int:
         store.drop_unselected(conn, body["date"], [t["symbol"] for t in body["swing"]])
         body["swing_record"] = swing_run.update(conn, body["date"], body["swing"])
         store.save_report(conn, body["date"], body["built_at"], body)
+        broker.safe_sync(conn, body, body["date"])
     print("Picks:" + ("" if body["swing"] else f" none pass (Quality score {gate.HIS_WAY_MIN}+ and not Thin, a Contrarian Bid, not within 7 days of earnings); the 30% stock slice goes to the funds"))
     for t in body["swing"]:
         print(f"  {t['symbol']:6} entry ${t['entry']:,.2f}  stop ${t['stop']:,.2f}  target ${t['target']:,.2f}  {t['reasons'][0]}")
@@ -278,6 +279,46 @@ def cmd_export(args) -> int:
     return 0
 
 
+def cmd_paper(_args) -> int:
+    """Send the latest Picks to the Alpaca paper account (fake money) now, without a scan."""
+    if not broker.enabled():
+        print("Paper trading is off. Add ALPACA_PAPER_KEY and ALPACA_PAPER_SECRET to config/local.env.")
+        return 1
+    with store.connect() as conn:
+        body = store.report(conn)
+        if not body:
+            print("No report yet. Run ./skew scan")
+            return 1
+        try:
+            from . import fx
+            out = broker.sync(conn, body.get("swing") or [], body["date"], rate=(fx.cached() or {}).get("rate"))
+        except broker.BrokerError as error:
+            print(error)
+            return 1
+    print(f"Paper fund: ${out['fund']:,.2f} (${out['spendable']:,.2f} not yet invested)")
+    return 0
+
+
+def cmd_auto(_args) -> int:
+    """What the daily LaunchAgent runs: scan if no report covers the latest New York close, then update the paper fund."""
+    from . import auto
+    print(f"auto: {auto.run()}")
+    return 0
+
+
+def cmd_autoupdate(args) -> int:
+    from . import auto
+    if args.state == "on":
+        path = auto.turn_on()
+        print(f"Daily update on: it scans once after each New York close (and when the {system.DEVICE} is next on, if it was "
+              f"off or asleep then). Log: data/logs/auto.log. Turn off with ./skew autoupdate off. ({path})")
+    elif args.state == "off":
+        print("Daily update off." if auto.turn_off() else "Daily update was already off.")
+    else:
+        print("on" if auto.is_on() else "off")
+    return 0
+
+
 def main(argv=None) -> int:
     seed.startup()
     parser = argparse.ArgumentParser(prog="skew", description="Market Skew: price vs options bets, every US stock that matters.")
@@ -294,6 +335,11 @@ def main(argv=None) -> int:
     sub.add_parser("repick", help="same as picks").set_defaults(func=cmd_picks)
     sub.add_parser("picks", help="The Picks through the quality-score gate for the latest report, without a scan").set_defaults(func=cmd_picks)
     sub.add_parser("swing", help="same as picks").set_defaults(func=cmd_picks)
+    sub.add_parser("paper", help="send the latest Picks to the Alpaca paper account (fake money), without a scan").set_defaults(func=cmd_paper)
+    sub.add_parser("auto", help="scan if today's is missing, then update the paper fund (what the daily update runs)").set_defaults(func=cmd_auto)
+    p = sub.add_parser("autoupdate", help="turn the daily automatic update on or off (Mac)")
+    p.add_argument("state", choices=["on", "off", "status"], nargs="?", default="status")
+    p.set_defaults(func=cmd_autoupdate)
     sub.add_parser("history", help="monthly price history for your funds (about 10 years) for the Money tab's goal and risk cards, without a scan").set_defaults(func=cmd_history)
     sub.add_parser("read", help="rebuild Today's read (with the rotation sentence) for the latest report, without a scan").set_defaults(func=cmd_read)
     sub.add_parser("predict", help="add Google's prediction to the latest report without a new scan").set_defaults(func=cmd_predict)

@@ -15,12 +15,13 @@ from pathlib import Path
 from .. import atomic, breaking, buynow, funds, fx, holdings, jse, prediction, scan, store, system
 from ..backtest import summary
 from ..picks import holdings_check, without
-from . import money_ctx, money_view, plan_view, research_view, routes, views
+from . import money_ctx, money_view, paper_view, plan_view, research_view, routes, views
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 PREFS = ROOT / "config" / "prefs.json"
-STATIC = {"/app.css": ("app.css", "text/css; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8")}
+STATIC = {"/app.css": (HERE / "app.css", "text/css; charset=utf-8"), "/app.js": (HERE / "app.js", "text/javascript; charset=utf-8"),
+          "/favicon.ico": (ROOT / "app" / "AppIcon.ico", "image/x-icon")}  # the Windows app window takes its icon from this
 HEADERS = {
     "Content-Security-Policy": "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
     "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "Cache-Control": "no-store",
@@ -31,7 +32,7 @@ WATCH_LOCK = threading.Lock()
 PREFS_LOCK = threading.Lock()
 MAX_BODY = 32 * 1024
 TOKEN = secrets.token_urlsafe(24)
-VIEW_PATHS = {"/": "picks", "/money": "money", "/market": "overview", "/research": "research", "/stocks": "stocks", "/backtest": "backtest", "/how": "how"}
+VIEW_PATHS = {"/": "picks", "/money": "money", "/market": "overview", "/research": "research", "/stocks": "stocks", "/backtest": "backtest", "/how": "how", "/paper": "paper"}
 CARD = re.compile(r"/research/([^/]+)")
 
 
@@ -213,6 +214,9 @@ def render(path: str, query: dict) -> tuple[int, str]:
         body = views.how(prefs().get("sec_contact") or "")
     elif view == "backtest":
         body = views.backtest(summary(history))
+    elif view == "paper":
+        with store.connect() as conn:
+            body = paper_view.page(paper_view.gather(conn))
     elif view == "research":
         body = research_view.page(scores, report, symbol)
     elif view == "money":
@@ -250,25 +254,29 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(421, b"Wrong host", "text/plain")
         url = urllib.parse.urlsplit(self.path)
         if url.path in STATIC:
-            name, kind = STATIC[url.path]
-            return self._send(200, (HERE / name).read_bytes(), kind)
+            path, kind = STATIC[url.path]
+            return self._send(200, path.read_bytes(), kind)
         if url.path == "/status":
             return self._json(200, scan.read_status())
         code, html = render(url.path, urllib.parse.parse_qs(url.query))
         self._send(code, html.encode(), "text/html; charset=utf-8")
 
     def do_POST(self):
-        sent = self.headers.get("X-Skew-Token", "").encode("utf-8", "replace")
-        if not self._local() or not secrets.compare_digest(sent, TOKEN.encode()):
-            return self._json(403, {"error": "The app restarted. Reload the page."})
+        # Read the body before any answer: replying with it still unread makes Windows reset the connection, so the page
+        # (and the tests) saw a dropped connection instead of the 403. A body too long to read closes the connection instead.
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
         if not 0 <= length <= MAX_BODY:
+            self.close_connection = True
             return self._json(413, {"error": "Too long."})
+        raw = self.rfile.read(length)
+        sent = self.headers.get("X-Skew-Token", "").encode("utf-8", "replace")
+        if not self._local() or not secrets.compare_digest(sent, TOKEN.encode()):
+            return self._json(403, {"error": "The app restarted. Reload the page."})
         try:
-            data = json.loads(self.rfile.read(length) or b"{}")
+            data = json.loads(raw or b"{}")
         except ValueError:
             return self._json(400, {"error": "Bad request."})
         if not isinstance(data, dict):

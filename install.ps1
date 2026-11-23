@@ -46,6 +46,11 @@ or follow https://docs.astral.sh/uv/getting-started/installation/ . Then close t
 Write-Host "uv: found."
 
 Say "Setting up Python packages"
+# uv's own Python and cache go inside the project folder, not AppData. Run from a packaged app (Claude desktop, a Store
+# terminal) Windows redirects AppData writes into that app's private copy: the Python download can fail there, and even when
+# it works the Start menu shortcut, which runs outside that app, can't find it.
+$env:UV_PYTHON_INSTALL_DIR = Join-Path $Project ".python"
+$env:UV_CACHE_DIR = Join-Path $Project ".uv-cache"
 if (-not (Test-Path $Python)) {
     Invoke-Checked "uv" @("venv", "--python", "3.12", ".venv") "uv could not create the Python environment."
 } else {

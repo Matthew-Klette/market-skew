@@ -78,7 +78,15 @@ The first time you open it, Picks asks "Tell me how much you invest each month".
 
 Nothing runs in the background. There is no scheduler and no login item. The app scans the market once per US trading
 day, the first time you open it after the New York close (23:00 in South Africa, 22:00 in US summer), and stops when you
-quit it. A full scan takes 10 to 20 minutes. You can also run one by hand: `.venv/bin/python -B skew scan`.
+quit it. A full scan takes about 8 to 10 minutes (about 15 the first time, while it learns which option dates each stock has). You can also run one by hand: `.venv/bin/python -B skew scan`.
+
+Optional, faster prices: with free Alpaca market-data keys in `config/local.env` the price download takes about 20 seconds
+instead of 1 to 4 minutes. Option chains still come from Yahoo.
+
+    ALPACA_DATA_KEY=...
+    ALPACA_DATA_SECRET=...
+
+These two only read prices. They never turn on paper trading.
 
 ## Costs
 

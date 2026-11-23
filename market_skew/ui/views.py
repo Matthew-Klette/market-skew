@@ -3,7 +3,7 @@ from .. import gate, prediction, system
 from . import buynow_view, levels_view, plain, plan_view, prediction_view, research_view, swing_view
 from .fmt import BUCKET_CLASS, count, cp_ratio, e, money, pct, tone, ticker_link
 
-TABS = [("picks", "/", "Picks"), ("overview", "/market", "Market"), ("research", "/research", "Research"), ("stocks", "/stocks", "Stocks"), ("backtest", "/backtest", "Track record"),
+TABS = [("picks", "/", "Picks"), ("overview", "/market", "Market"), ("research", "/research", "Research"), ("stocks", "/stocks", "Stocks"), ("backtest", "/backtest", "Track record"), ("paper", "/paper", "Paper fund"),
         ("how", "/how", "How it works"), ("money", "/money", "Money")]
 BUCKETS = ["Contrarian Bid", "Chase", "Hedged Rally", "Fear"]
 
@@ -14,7 +14,7 @@ def shell(view: str, title: str, body: str, report: dict | None, dates: list[str
                    for key, href, label in TABS)
     return f"""<!doctype html><html lang="en" data-theme="{e(theme)}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="skew-token" content="{e(token)}">
-<title>{e(title)} · Market Skew</title><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head>
+<title>{e(title)} · Market Skew</title><link rel="icon" href="/favicon.ico"><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head>
 <body data-view="{e(view)}" data-date="{e(report['date'] if report else '')}">
 <header class="top">
   <div class="brand">Market Skew</div>
@@ -80,7 +80,7 @@ def _eta(seconds) -> str:
 def empty_state() -> str:
     return """<section class="empty"><h2>No report yet</h2>
 <p>Press <b>Run now</b>. The first run looks up every stock's sector once, then reads about 2,000 option chains.
-Expect 15 to 30 minutes. After that it scans once per US trading day, the first time you open the app after the New York close, and only while the app is open.</p></section>"""
+Expect about 15 minutes. After that it scans once per US trading day, the first time you open the app after the New York close, and only while the app is open.</p></section>"""
 
 
 def overview(r: dict) -> str:
@@ -278,11 +278,9 @@ def picks_page(r: dict, amounts: dict, rate: float | None, amounts_set: bool = T
     note = f'<p class="hint predict-missing">{e(prediction.MISSING_NOTE)}</p>' if r.get("forecaster_missing") else ""
     picks = swing_view.section(r)
     first, second = (picks, plan) if amounts_set else (plan, picks)
-    top = plain.monthly(r)
-    top = f'<section class="block"><div class="block-head"><h2>This month in one answer</h2></div><div class="answers one">{top}</div></section>' if top else ""
     weather = "".join(x for x in (plain.market_up(r), plain.nervous(r)) if x)
     weather = f'<div class="answers">{weather}</div><p class="hint"><a href="/market">More on the Market tab</a></p>' if weather else ""
-    return f"""{note}{buynow_view.block(r.get("buy_now"))}{top}
+    return f"""{note}{buynow_view.block(r.get("buy_now"))}
 {first}
 {second}
 <section class="block"><div class="block-head"><h2>Stocks you own</h2><span class="hint">Warning lights, not sell signals. Long-term holdings ride out bumps.</span></div>{mine}</section>

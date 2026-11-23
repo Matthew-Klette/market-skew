@@ -87,8 +87,65 @@ def forecast(symbol: str, closes: pd.Series, runner=run_wrapper) -> dict | None:
         return None
 
 
+def _wrapper_module():
+    """forecast.py as a module (stdlib only; the model itself still runs in its own environment through run_timesfm)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("market_skew_forecaster", wrapper_path())
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def forecast_batch(symbols: list[str], closes: pd.DataFrame, on_done=None, module=None) -> dict[str, dict]:
+    """The same results as forecast_many, with ONE model load for every name instead of two per name (forecast + backtest):
+    each name's forecast() runs once with a recorder to learn which series it asks for, the model reads them all in one go,
+    then forecast() runs again replaying the answers. 3.4 s a name became one load plus a fraction of a second a name."""
+    module = module or _wrapper_module()
+    series = {}
+    for symbol in dict.fromkeys(symbols):
+        if symbol in closes:
+            values = closes[symbol].dropna().tail(MAX_CLOSES)
+            if len(values) >= MIN_CLOSES:
+                series[symbol] = values
+    if not series:
+        return {}
+    asked: list[list[float]] = []
+
+    def record(contexts, horizon):
+        asked.extend([list(c) for c in contexts])
+        return [[[1.0, 1.0, 1.0]] * horizon for _ in contexts]
+    plans = {}
+    for symbol, values in series.items():
+        start = len(asked)
+        dates = [d.date() for d in pd.DatetimeIndex(values.index)]
+        module.forecast(dates, [float(v) for v in values], HORIZON, SEASON, ORIGINS, record)
+        plans[symbol] = (dates, [float(v) for v in values], start, len(asked))
+    if on_done:
+        on_done(0, len(series))
+    paths = module.run_timesfm(asked, HORIZON, True)
+    out = {}
+    for n, (symbol, (dates, values, start, end)) in enumerate(plans.items(), 1):
+        answers = iter(paths[start:end])
+        try:
+            result = module.forecast(dates, values, HORIZON, SEASON, ORIGINS, lambda contexts, horizon: [next(answers) for _ in contexts])
+            reading = parse(json.dumps(result), values[-1])
+            if reading:
+                out[symbol] = reading
+        except Exception as error:
+            print(f"prediction for {symbol} skipped: {error}"[:300], flush=True)
+        if on_done:
+            on_done(n, len(series))
+    return out
+
+
 def forecast_many(symbols: list[str], closes: pd.DataFrame, runner=run_wrapper, on_done=None) -> dict[str, dict]:
-    """One at a time: the model is CPU-heavy. Names with a short history or a failed run are left out."""
+    """All names through one model load (forecast_batch); one name at a time only if that fails or a test passes its own
+    runner. Names with a short history or a failed run are left out."""
+    if runner is run_wrapper:
+        try:
+            return forecast_batch(symbols, closes, on_done)
+        except Exception as error:
+            print(f"one-load prediction failed ({error}); one name at a time instead"[:300], flush=True)
     out = {}
     for n, symbol in enumerate(symbols, 1):
         if symbol in closes:

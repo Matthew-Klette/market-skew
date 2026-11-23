@@ -1,4 +1,4 @@
-"""The daily run: listing -> prices -> top 2000 by dollar volume -> option chains -> report. About 10-20 minutes."""
+"""The daily run: listing -> prices -> top 2000 by dollar volume -> option chains -> report. About 8-10 minutes (15 the first time, before data/expiries.json exists)."""
 import datetime as dt
 import json
 import os
@@ -9,7 +9,7 @@ from pathlib import Path
 import pandas as pd
 
 from . import system
-from . import breaking_run, earnings, fundamentals_run, funds, sentinel_run, fx, history, holdings, jse, levels_run, market, prediction, report, selection, store, swing_run
+from . import breaking_run, broker, earnings, expiries, fundamentals_run, funds, sentinel_run, fx, history, holdings, jse, levels_run, market, prediction, report, selection, store, swing_run
 from .sectors import INDEXES, SECTOR_ETFS, VOL_INDEX
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -19,12 +19,15 @@ THEMES = ROOT / "config" / "themes.json"
 WATCHLIST = ROOT / "config" / "watchlist.txt"
 UNIVERSE = 2000
 CANDIDATES = 3000
-WORKERS = 3          # 6 got the session throttled after ~1,000 chains on 2026-11-18
+WORKERS = 6          # enough to keep the request pace in market.py full; the pace, not the workers, sets how hard Yahoo is hit
+                     # (6 workers with no request pace got the session throttled after ~1,000 chains on 2026-11-18)
 RETRY_WORKERS = 1
 RETRY_PAUSE_SECONDS = 30
 FINISH_SECONDS = 15          # building the report after the last chain
-PRICE_SECONDS = 75           # listing + prices, measured on 2026-11-18
-CHAINS_PER_SECOND = 2.8      # the pace limit in market.py; used for the estimate before the first chain lands
+PRICE_SECONDS = 75           # listing + prices from Yahoo, measured on 2026-11-18
+ALPACA_PRICE_SECONDS = 25    # the same from Alpaca (21 s for 3,016 symbols on 2026-11-23)
+CHAINS_PER_SECOND = 5.0      # one request a chain at the pace limit in market.py; used for the estimate before the first chain lands
+HEALTHY_FAIL_SHARE = 0.03  # only a run this clean may mark stocks as having no options (a throttled run returns empty lists too)
 MAX_FAIL_SHARE = 0.30  # a run that loses more chains than this is throttled, not a real read; keep the old report
 
 
@@ -90,18 +93,27 @@ def market_open(now: dt.datetime | None = None) -> bool:
     return ny.weekday() < 5 and dt.time(9, 30) <= ny.time() < dt.time(16, 0)
 
 
-def _fetch(symbols, spots, today, readings, workers, label, log, stage=2, retries=market.RETRIES) -> list[str]:
-    """Fills readings[symbol] = (reading, expiry). Returns the symbols that failed."""
+def _no_expiries(error: BaseException) -> bool:
+    """Yahoo listed no expiry dates at all (as opposed to a timeout or an empty chain)."""
+    return "no option expiries" in str(error)
+
+
+def _fetch(symbols, spots, today, readings, workers, label, log, stage=2, retries=market.RETRIES, book=None,
+           empty: set | None = None) -> list[str]:
+    """Fills readings[symbol] = (reading, expiry). Returns the symbols that failed; those that returned no expiry dates at all
+    also go in `empty`."""
     failed = []
     phase_start = time.time()
     with ThreadPoolExecutor(workers) as pool:
-        futures = {pool.submit(market.chain_skew, s, spots[s], today, retries): s for s in symbols}
+        futures = {pool.submit(market.chain_skew, s, spots[s], today, retries, book): s for s in symbols}
         for n, future in enumerate(as_completed(futures), 1):
             symbol = futures[future]
             try:
                 readings[symbol] = future.result()
             except Exception as error:
                 failed.append(symbol)
+                if empty is not None and _no_expiries(error):
+                    empty.add(symbol)
                 if len(failed) <= 10:
                     log(f"chain failed: {error}"[:300])
             if n % 10 == 0 or n == len(futures):
@@ -289,12 +301,26 @@ def _breaking(conn, body: dict, date: str) -> list[str]:
         return []
 
 
+class _Laps:
+    """Logs how long each step took ("timing: option chains 371s"), so a slow scan shows where the time went."""
+    def __init__(self, log):
+        self.log, self.at = log, time.time()
+
+    def __call__(self, step: str) -> None:
+        now = time.time()
+        self.log(f"timing: {step} {now - self.at:.0f}s")
+        self.at = now
+
+
 def run(limit: int = UNIVERSE, log=print) -> dict:
     if not _take_lock():
         raise RuntimeError("A scan is already running.")
     started = time.time()
     try:
-        first_eta = round(PRICE_SECONDS + (limit + 4) / CHAINS_PER_SECOND + FINISH_SECONDS)
+        from . import alpaca_data
+        price_seconds = ALPACA_PRICE_SECONDS if alpaca_data.enabled() else PRICE_SECONDS
+        first_eta = round(price_seconds + (limit + 4) / CHAINS_PER_SECOND + FINISH_SECONDS)
+        lap = _Laps(log)
         write_status(state="running", step="Listing US stocks", done=0, total=0, stage=1, eta=first_eta)
         listing = market.listings()
         candidates = listing["symbol"].head(max(CANDIDATES, limit + 500)).tolist()
@@ -302,12 +328,10 @@ def run(limit: int = UNIVERSE, log=print) -> dict:
         write_status(state="running", step=f"Downloading prices for {len(candidates):,} stocks", done=0, total=0, stage=1,
                      eta=round(first_eta - (time.time() - started)))
         close, volume = market.prices(candidates + extras)
+        lap("listing + prices")
         covers = last_close()
-        if market_open():  # New York is mid-session: use the last finished day, not a half-built one
-            from zoneinfo import ZoneInfo
-            ny_today = dt.datetime.now(ZoneInfo("America/New_York")).date()
-            keep = close.index.date < ny_today
-            close, volume = close[keep], volume[keep]
+        keep = close.index.date <= covers  # mid-session or pre-market (Yahoo and Alpaca both show a bar for today from ~4 am
+        close, volume = close[keep], volume[keep]  # New York time): only finished days count
         stats = market.price_stats(close, volume)
         date = close.index[-1].date().isoformat()
         idx_stats = stats[stats["symbol"].isin(list(INDEXES) + [VOL_INDEX])].set_index("symbol")
@@ -327,13 +351,21 @@ def run(limit: int = UNIVERSE, log=print) -> dict:
             spots = dict(zip(stats["symbol"], stats["close"]))
             targets = list(dict.fromkeys(list(INDEXES) + list(funds.FUNDS))) + symbols  # indexes first: SPY's expiry and the index skew tile need them
             readings, expiry = {}, None
-            wanted = [s for s in targets if s in spots]
-            failed = _fetch(wanted, spots, today, readings, WORKERS, "Reading option bets", log)
+            book = expiries.Book()
+            always = set(INDEXES) | set(funds.FUNDS)
+            wanted = [s for s in targets if s in spots and (s in always or not book.skip(s, today))]
+            empty: set[str] = set()
+            failed = _fetch(wanted, spots, today, readings, WORKERS, "Reading option bets", log, book=book, empty=empty)
+            lap(f"{len(wanted)} option chains")
             if failed:
                 write_status(state="running", step=f"Pausing so Yahoo doesn't block us, then retrying {len(failed)}", done=0,
                              total=len(failed), stage=3, eta=round(RETRY_PAUSE_SECONDS + len(failed) * 1.5 + FINISH_SECONDS))
                 time.sleep(RETRY_PAUSE_SECONDS)
-                failed = _fetch(failed, spots, today, readings, RETRY_WORKERS, "Retrying the ones that failed", log, stage=3, retries=1)
+                failed = _fetch(failed, spots, today, readings, RETRY_WORKERS, "Retrying the ones that failed", log, stage=3, retries=1,
+                                book=book)
+            if len(failed) <= HEALTHY_FAIL_SHARE * len(wanted):  # skipped for a week from the next scan on
+                book.no_options([s for s in failed if s in empty and s not in always], today)
+            book.save()
             expiry = readings.get("SPY")[1] if readings.get("SPY") else None
             readings = {s: r for s, (r, _) in readings.items()}
             futures = wanted
@@ -354,13 +386,20 @@ def run(limit: int = UNIVERSE, log=print) -> dict:
             body["jse"] = refresh_caches(date)  # rand rate, rand prices for the TFSA fund, saved for the page
             store.save_stocks(conn, date, scored)
             body["swing"] = []  # nothing is on screen until the quality-score gates have run
+            lap("retries + report")
             _fundamentals(conn, symbols)
+            lap("company numbers")
             _sentinel(conn, scored, close, date)
+            lap("quality scores")
             _screened(conn, body, scored, date)
+            lap("picks + counter-arguments + earnings dates")
             _swing(conn, body, close, date)
             body["predictions"] = _predict(body, close, date)  # after selection, so the picks get a range too
+            lap("Google's prediction")
             body["earnings"] = _earnings(body)
+            lap("earnings")
             store.save_report(conn, date, body["built_at"], body)
+            broker.safe_sync(conn, body, date, log)  # after the report is saved: it commits as it goes. Paper account only
         write_status(state="done", step=f"Report for {date} ready", done=len(symbols), total=len(symbols), date=date)
         log(f"report {date}: {body['with_skew']} of {body['universe']} names with skew, {len(failed)} failed, {body['seconds']}s")
         return body

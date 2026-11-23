@@ -253,20 +253,30 @@
     if (s.eta) etaAt = Date.now() + s.eta * 1000;
   };
   setInterval(() => { if (etaAt && panel && !panel.hidden) panel.querySelector("[data-p-eta]").textContent = etaText(Math.max(0, (etaAt - Date.now()) / 1000)); }, 1000);
+  // Always watching, not only after "Run now": the app starts its own scan on open (and the scheduled one runs on its own),
+  // often after this page was drawn. A missed or failed check never stops the watching.
+  let sawRun = !!runButton?.disabled;
+  let watching = false;
   const follow = () => {
+    if (watching) return;
+    watching = true;
     const tick = async () => {
       const s = await fetch("/status").then((r) => r.json()).catch(() => ({}));
       if (s.state === "running") {
-        runButton.disabled = true; runButton.textContent = "Scanning…";
-        runStatus.textContent = s.eta ? etaText(s.eta) : "Working";
+        sawRun = true;
+        if (runButton) { runButton.disabled = true; runButton.textContent = "Scanning…"; }
+        if (runStatus) runStatus.textContent = s.eta ? etaText(s.eta) : "Working";
         paint(s);
-        setTimeout(tick, 2000);
-      } else if (s.state === "done" && runButton.disabled) {
+      } else if (s.state === "done" && sawRun) {
         location.reload();
-      } else if (s.state === "failed") {
-        runButton.disabled = false; runButton.textContent = "Run now";
-        runStatus.textContent = `Last run failed: ${s.step}`;
+        return;
+      } else if (s.state === "failed" && sawRun) {
+        sawRun = false;
+        if (panel) panel.hidden = true;
+        if (runButton) { runButton.disabled = false; runButton.textContent = "Run now"; }
+        if (runStatus) runStatus.textContent = `Last run failed: ${s.step}`;
       }
+      setTimeout(tick, s.state === "running" ? 2000 : 5000);
     };
     tick();
   };
@@ -274,9 +284,10 @@
     runButton.disabled = true;
     const result = await post("/run").catch(() => ({ error: "The app did not answer." }));
     if (result.error) { runButton.disabled = false; runStatus.textContent = result.error; return; }
+    sawRun = true;
     follow();
   });
-  if (runButton?.disabled) follow();
+  follow();
 
   // Ask about this page.
   const chat = document.querySelector(".chat");

@@ -85,7 +85,6 @@ table.data { width: 100%; border-collapse: collapse; font-size: 14px; font-varia
 .bar-fill.up { left: 50%; } .bar-fill.down { right: 50%; background: var(--down); } .bar-fill.flat { display: none; }
 
 .answers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 40px; margin-top: 4px; }
-.answers.one { grid-template-columns: minmax(0, 74ch); }
 .answer { padding: 18px 0 20px; border-bottom: 1px solid var(--line); }
 .answer-q { font-size: 15px; color: var(--muted); font-weight: 600; }
 .answer-a { margin: 8px 0 6px; color: var(--body); }

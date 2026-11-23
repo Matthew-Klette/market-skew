@@ -1,4 +1,5 @@
 from market_skew.ui import views
+from market_skew import system
 from market_skew.ui.fmt import cp_ratio, pct, tone
 
 REPORT = {
@@ -118,7 +119,7 @@ def test_first_run_asks_for_amounts_before_the_picks():
 
 def test_missing_forecaster_shows_one_muted_note():
     html = views.picks_page(dict(REPORT, forecaster_missing=True), {"tfsa": 0, "usd": 0}, None)
-    assert html.count("isn&#x27;t installed on this Mac") == 1
+    assert html.count(f"isn&#x27;t installed on this {system.DEVICE}") == 1  # "Mac" or "PC"
 
 
 def test_stale_rate_and_missing_price_wording():

@@ -44,3 +44,8 @@ def test_answers_cope_with_a_report_missing_fields():
 def test_market_tab_leads_with_answers_and_tucks_numbers_away():
     html = views.overview({**DOWN, "sectors": [], "themes": [], "kpis": [], "read": ["x"], "universe": 1, "with_skew": 1, "expiry": None})
     assert html.index("in plain English") < html.index("Show the detailed numbers") and "winning streak" in html
+
+
+def test_picks_page_has_no_monthly_money_card():
+    html = views.picks_page(DOWN, {}, None, amounts_set=False)
+    assert "This month in one answer" not in html and "Should I still put in my monthly money?" not in html

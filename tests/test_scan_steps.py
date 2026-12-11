@@ -35,7 +35,7 @@ def test_swing_update_backfills_missing_voo_entry(tmp_path):
     closes = long_frame(["VOO"], 40)
     with store.connect(tmp_path / "t.db") as conn:
         conn.execute("INSERT INTO swing_paper VALUES ('AA', '2025-01-10', 10, 9, 12, '2025-02-07', 'open', NULL, NULL, NULL, NULL)")
-        swing_run.update(conn, "2025-01-20", [], closes)
+        swing_run.update(conn, "2025-01-20", [], closes, fetch=lambda symbols, period: (long_frame(symbols, 40), None))
         assert store.swing_rows(conn)[0]["spy_entry"] == float(closes["VOO"].loc["2025-01-10"])
 
 

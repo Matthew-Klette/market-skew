@@ -45,3 +45,8 @@ def cp_ratio(calls, puts) -> str:
 def ticker_link(symbol: str) -> str:
     """A ticker that opens its Research card. Tickers are [A-Z0-9-] only (holdings.TICKER), so the path needs no quoting."""
     return f'<a class="tlink" href="/research/{e(symbol)}">{e(symbol)}</a>'
+
+
+def fold(key: str, title: str, about: str, body: str) -> str:
+    """A closed row that opens to one section; app.js keeps it open across a reload."""
+    return (f'<details class="fold" id="{key}"><summary><b>{e(title)}</b><span class="muted">{e(about)}</span></summary>{body}</details>')

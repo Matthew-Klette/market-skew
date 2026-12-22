@@ -49,6 +49,12 @@ class FakeApi:
         self.acct = {"account_number": account, "equity": "100000", "cash": "100000", "last_equity": "100000", "long_market_value": "0"}
         self.sent, self.cancelled, self.closed, self.held, self.listed = [], [], [], [], []
         self.status, self.open, self.lookup = {}, [], {}
+        self.clk = None  # None = no clock answer: sync falls back to the local date
+
+    def clock(self):
+        if self.clk is None:
+            raise broker.BrokerError("no clock")
+        return self.clk
 
     def account(self):
         if not self.acct["account_number"].startswith("PA"):
@@ -73,6 +79,8 @@ class FakeApi:
         raise broker.BrokerError("404")
 
     def submit(self, order):
+        if any(o.get("client_order_id") == order.get("client_order_id") for o in self.sent):
+            raise broker.BrokerError("Alpaca said 422: client_order_id must be unique")
         self.sent.append(order)
         return {"id": f"{order['side']}-{order['symbol']}-{len(self.sent)}"}
 
@@ -228,3 +236,57 @@ def test_a_second_update_the_same_day_keeps_tonights_stop():
     broker.sync(conn, [], "2026-11-23", api=api, today="2026-11-23", **QUIET)
     assert len(api.sent) == sent and "s1" not in api.cancelled
     assert broker.synced_for(conn) == "2026-11-23"
+
+
+def test_session_comes_from_the_alpaca_clock():
+    assert broker.session_for({"is_open": True, "timestamp": "2026-12-02T15:00:41-05:00", "next_open": "2026-12-03T09:30:00-05:00"}) == "2026-12-02"
+    assert broker.session_for({"is_open": False, "timestamp": "2026-12-01T16:36:00-05:00", "next_open": "2026-12-02T09:30:00-05:00"}) == "2026-12-02"
+    assert broker.session_for({"is_open": False, "timestamp": "2026-11-25T16:39:00-05:00", "next_open": "2026-11-27T09:30:00-05:00"}) == "2026-11-27"
+
+
+def test_morning_and_evening_updates_on_one_sa_date_each_arm_their_own_session():
+    # 1 Dec 2026: the 05:57 SAST update armed stops for 1 Dec, the 23:36 SAST update (same SA date) must arm 2 Dec.
+    conn, api = sqlite3.connect(":memory:"), FakeApi()
+    _bought(conn, api)
+    api.clk = {"is_open": False, "timestamp": "2026-11-30T22:57:00-05:00", "next_open": "2026-12-01T09:30:00-05:00"}
+    broker.sync(conn, [], "2026-11-30", api=api, today="2026-12-01", **QUIET)
+    morning = api.sent[-1]["client_order_id"]
+    api.open = []  # the 1 Dec stop expired at the close
+    api.clk = {"is_open": False, "timestamp": "2026-12-01T16:36:00-05:00", "next_open": "2026-12-02T09:30:00-05:00"}
+    out = broker.sync(conn, [], "2026-12-01", api=api, today="2026-12-01", **QUIET)
+    evening = api.sent[-1]
+    assert evening["type"] == "stop" and evening["client_order_id"] != morning
+    assert evening["client_order_id"].endswith("2026-12-02-PAYC") and not any("no stop" in l for l in out["lines"])
+
+
+def test_a_used_stop_id_whose_order_is_gone_is_resent_under_a_new_id():
+    conn, api = sqlite3.connect(":memory:"), FakeApi()
+    _bought(conn, api)
+    api.clk = {"is_open": False, "timestamp": "2026-12-01T16:36:00-05:00", "next_open": "2026-12-02T09:30:00-05:00"}
+    broker.sync(conn, [], "2026-12-01", api=api, today="2026-12-01", **QUIET)
+    used = api.sent[-1]["client_order_id"]
+    api.lookup[used] = {"id": "old", "status": "canceled"}
+    api.open = []
+    broker.sync(conn, [], "2026-12-01", api=api, today="2026-12-01", **QUIET)
+    again = api.sent[-1]
+    assert again["type"] == "stop" and again["client_order_id"] == used + "-2"
+    assert broker.trades(conn)[0]["stop_id"] == f"sell-PAYC-{len(api.sent)}"
+
+
+def test_a_stop_resend_that_alpaca_still_holds_open_is_kept():
+    conn, api = sqlite3.connect(":memory:"), FakeApi()
+    _bought(conn, api)
+    api.clk = {"is_open": False, "timestamp": "2026-12-01T16:36:00-05:00", "next_open": "2026-12-02T09:30:00-05:00"}
+    broker.sync(conn, [], "2026-12-01", api=api, today="2026-12-01", **QUIET)
+    used, sent = api.sent[-1]["client_order_id"], len(api.sent)
+    api.lookup[used] = {"id": "live", "status": "accepted"}
+    api.open = []  # e.g. the open-orders list lagged
+    out = broker.sync(conn, [], "2026-12-01", api=api, today="2026-12-01", **QUIET)
+    assert len(api.sent) == sent and any(l.startswith("hold PAYC") for l in out["lines"])
+
+
+def test_a_leftover_under_half_a_slice_is_not_bought():
+    # 24 Nov 2026: $2 of NEM and $2 of DINO were bought from leftovers when a slice was ~$114
+    assert "skip" in broker.plan([PICK], set(), set(), 572, 2.44, "d")[0]
+    assert "skip" in broker.plan([PICK], set(), set(), 572, 57, "d")[0]
+    assert "qty" in broker.plan([PICK], set(), set(), 572, 58, "d")[0]

@@ -8,7 +8,7 @@ from pathlib import Path
 from . import cache
 from .cache import DATA
 
-SYMBOLS = ("SYG500", "STXNDQ")
+SYMBOLS = ("STX500", "STXNDQ")
 TIMEOUT_SECONDS = 10
 
 
@@ -22,7 +22,7 @@ def fetch(symbol: str) -> float:
 
 
 def cached(folder: Path = DATA) -> dict:
-    """{"SYG500": {"price": rand, "date": day}, ...} from the last good fetches; names never fetched are left out."""
+    """{"STX500": {"price": rand, "date": day}, ...} from the last good fetches; names never fetched are left out."""
     quotes = cache.read(folder / "jse.json").get("quotes") or {}
     return {s: q for s, q in quotes.items() if isinstance(q, dict) and q.get("price")}
 

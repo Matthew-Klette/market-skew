@@ -73,6 +73,12 @@ def as_holding(symbol: str, fund: dict) -> dict:
             "why": fund["why"], "price": fund["price"], "ret_1m": fund["ret_1m"]}
 
 
+def closes(stats_frame) -> dict[str, float]:
+    """Last close of every tracked fund, options reading or not: My money values holdings with these."""
+    rows = stats_frame[stats_frame["symbol"].isin(FUNDS)]
+    return {s: float(c) for s, c in zip(rows["symbol"], rows["close"])}
+
+
 def compute(readings: dict, stats_frame, past_bodies: list[dict]) -> dict[str, dict]:
     """The glue the scan and `skew funds` share: readings + price_stats frame + earlier reports -> body["funds"]."""
     wanted = list(FUNDS) + ["SPY"]

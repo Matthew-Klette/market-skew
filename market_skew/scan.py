@@ -322,7 +322,7 @@ def run(limit: int = UNIVERSE, log=print) -> dict:
         first_eta = round(price_seconds + (limit + 4) / CHAINS_PER_SECOND + FINISH_SECONDS)
         lap = _Laps(log)
         write_status(state="running", step="Listing US stocks", done=0, total=0, stage=1, eta=first_eta)
-        listing = market.listings()
+        listing = market.listings(log=log)
         candidates = listing["symbol"].head(max(CANDIDATES, limit + 500)).tolist()
         extras = list(dict.fromkeys(list(INDEXES) + list(SECTOR_ETFS.values()) + [VOL_INDEX] + list(funds.FUNDS)))
         write_status(state="running", step=f"Downloading prices for {len(candidates):,} stocks", done=0, total=0, stage=1,
@@ -383,6 +383,7 @@ def run(limit: int = UNIVERSE, log=print) -> dict:
             body["intraday"] = False  # prices always end at a finished session now
             body["covers"] = covers.isoformat()
             body["funds"] = funds.compute(readings, stats, store.recent_reports(conn, date))
+            body["fund_closes"] = funds.closes(stats)
             body["jse"] = refresh_caches(date)  # rand rate, rand prices for the TFSA fund, saved for the page
             store.save_stocks(conn, date, scored)
             body["swing"] = []  # nothing is on screen until the quality-score gates have run

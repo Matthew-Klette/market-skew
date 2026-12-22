@@ -2,7 +2,7 @@
 Pure: no network, no disk. Single stocks have no history here, so they are modelled as QQQ (said on the page)."""
 from . import costs, history
 
-SLEEVE_FUNDS = {"broad": ("VOO", "SCHD", "SYG500"), "growth": ("QQQ", "STXNDQ"), "stock": ("QQQ",)}
+SLEEVE_FUNDS = {"broad": ("VOO", "SCHD", "STX500"), "growth": ("QQQ", "STXNDQ"), "stock": ("QQQ",)}
 STOCK_AS = "QQQ"
 
 
@@ -35,6 +35,6 @@ def series(returns: dict, weights: dict) -> list[tuple[str, float]]:
 
 
 def fee_pct(weights: dict) -> float:
-    """Share of each new rand lost to fees: JSE path for SYG500 and STXNDQ, rand-to-dollar plus US buy for the rest."""
+    """Share of each new rand lost to fees: JSE path for STX500 and STXNDQ, rand-to-dollar plus US buy for the rest."""
     jse, usd = costs.tfsa_line(1.0)["fee_pct"], costs.usd_line(1.0)["fee_pct"]
     return sum(w * (jse if f in history.JSE else usd) for f, w in weights.items())

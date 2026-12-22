@@ -46,11 +46,10 @@ def empty(tmp_path, monkeypatch):
 
 def test_board_renders_sorted_rows_filters_and_escapes(served):
     code, html = server.render("/research", {})
-    assert code == 200 and 'aria-current=page>Research' in html
+    assert code == 200 and '<b>Research</b>' in html and 'href="/more" aria-current=true' in html
     assert 'href="/research/ACME"' in html and "Acme &lt;b&gt;Corp&lt;/b&gt;" in html and "<b>Corp</b>" not in html
     assert 'data-filter="WATCH"' in html and "data-sector" in html and "data-search" in html
     assert "not enough filings" in html          # the Thin company's score is greyed with a reason
-    assert html.index("Market</a>") < html.index("Research</a>") < html.index("Stocks</a>")
 
 
 def test_company_card_renders_every_section(served):

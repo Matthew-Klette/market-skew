@@ -19,7 +19,7 @@ def fake_levels():
         steps = rng.normal(0.008, 0.04, len(MONTHS)) if name != "USDZAR" else rng.normal(0.003, 0.025, len(MONTHS))
         base = 15.0 if name == "USDZAR" else 100.0
         out[name] = dict(zip(MONTHS, (base * np.cumprod(1 + steps)).tolist()))
-    out["SYG500"] = {m: v for m, v in out["SYG500"].items() if m >= "2018-01"}
+    out["STX500"] = {m: v for m, v in out["STX500"].items() if m >= "2018-01"}
     return out
 
 
@@ -39,7 +39,7 @@ PREFS = {"goal": {"target": 2e6, "years": 20, "start": 10000.0, "monthly": 8000.
 def test_page_shows_band_probability_plain_fv_and_the_not_a_forecast_line(cfg):
     html = money_view.page(money_ctx.page_ctx(REPORT, PREFS, AMOUNTS))
     assert "Will I get there?" in html and "<svg" in html and "fan-mid" in html and "Past returns, resampled; not a forecast." in html
-    assert "resampled paths" in html and "at a steady 7% a year" in html and "SYG500 before 2018-02 is VOO in rand" in html
+    assert "resampled paths" in html and "at a steady 7% a year" in html and "STX500 before 2018-02 is VOO in rand" in html
 
 
 def test_page_without_a_saved_goal_asks_for_one_and_risk_still_shows(cfg):

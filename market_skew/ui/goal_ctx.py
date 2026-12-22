@@ -45,7 +45,7 @@ def _milestones(prefs: dict, mixed: list, resolved: dict, fee: float, today: dt.
             run = goal.simulate(returns, MILESTONE_YEARS, resolved["start"], resolved["monthly"], fee, resolved["inflation"], 1.0,
                                 paths=MILESTONE_PATHS, seed=SEED, haircut=cut)
             paths[key] = run["median_path"]
-    money = money_rules.clean(prefs.get("money") or {}) or {}
+    money = money_rules.current(prefs)
     return milestones.rows(milestones.saved(prefs), resolved["start"], money.get("expenses"), money.get("emergency"),
                            paths.get("cautious"), paths.get("past"), today or dt.date.today())
 

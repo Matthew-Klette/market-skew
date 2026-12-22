@@ -9,6 +9,7 @@ def closes(report: dict | None) -> dict:
     """Latest US closes in dollars from the saved report (stocks table, then fund prices)."""
     report = report or {}
     out = {s["symbol"]: s["close"] for s in report.get("stocks") or [] if s.get("close")}
+    out.update(report.get("fund_closes") or {})
     out.update({s: f["price"] for s, f in (report.get("funds") or {}).items() if f.get("price")})
     return out
 
@@ -33,7 +34,7 @@ def plan_lean(report: dict | None, prefs: dict) -> dict:
 
 def page_ctx(report: dict | None, prefs: dict, amounts: dict, today: dt.date | None = None) -> dict:
     ctx = sleeves(report, prefs)
-    inputs = money_rules.clean(prefs.get("money") or {}) or {}
+    inputs = money_rules.current(prefs)
     cash = amounts["tfsa"] + amounts["usd"]
     suggestion = rebalance.cash_flow(ctx["weights"]["values"], ctx["targets"], cash) if ctx["weights"]["weights"] else []
     return {**ctx, **goal_ctx.build(ctx, prefs, amounts, today), "inputs": inputs, "invested": cash, "cash": cash, "tfsa_monthly": amounts["tfsa"],
@@ -54,7 +55,7 @@ def post(path: str, data: dict, save_prefs) -> tuple[int, dict]:
         values = money_rules.clean(data.get("money"))
         if values is None:
             return 400, {"error": "Use plain numbers from 0 up."}
-        save_prefs({"money": values})
+        save_prefs({"money": values, "money_tax_year": money_rules.tax_year_label(dt.date.today())})
         return 200, {"saved": True}
     if path == "/goal":
         return goal_ctx.post(data, save_prefs)

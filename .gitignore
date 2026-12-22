@@ -4,7 +4,7 @@ app/build/
 __pycache__/
 .pytest_cache/
 .scratch/
-config/prefs.json
+config/prefs.json*
 config/holdings.json
 config/watchlist.txt
 config/excluded.txt
@@ -13,3 +13,5 @@ config/local.env
 .DS_Store
 .python/
 .uv-cache/
+# the author's own paper-fund Worker
+cloud/

@@ -17,15 +17,17 @@ def earnings_note(text: str) -> str:
 
 
 def _card(t: dict, r: dict, preds: dict, sentinel: dict) -> str:
-    why = "".join(f"<li>{e(x)}</li>" for x in t["reasons"])
+    first = f'<p class="pick-first">{e(t["reasons"][0])}</p>' if t["reasons"] else ""
+    why = "".join(f"<li>{e(x)}</li>" for x in t["reasons"][1:])
     return f"""<article class="pick swing" data-swing="{e(t["symbol"])}">
 <div class="pick-head"><div><span class="pick-symbol">{ticker_link(t["symbol"])}</span> <span class="muted">{e(t["name"])}</span>
 <div class="leaders">{e(t["sector"])} · {pct(t["ret_1m"])} this month</div>{research_view.chip(sentinel.get(t["symbol"]), t["symbol"])}</div></div>
 <div class="levels">{_level("Buy at", t["entry"], 0.0, "flat")}{_level("Sell if below", t["stop"], t["stop_pct"], "down")}
 {_level("Take profit at", t["target"], t["target_pct"], "up")}<div class="level"><span class="muted">Give it until</span><b>{e(t["until"])}</b><span class="muted">28 days</span></div></div>
-<p class="answer-a"><span class="pill fresh">Worth a look</span> because</p><ul class="pick-why">{why}</ul>{earnings_note(t.get("earnings", ""))}
+{first}<details class="explain"><summary>Why, chart and prediction</summary>
+{f'<ul class="pick-why">{why}</ul>' if why else ""}{earnings_note(t.get("earnings", ""))}
 {levels_view.block(t["symbol"], r, "swing", (r.get("last_buys") or {}).get(t["symbol"]))}
-{prediction_view.block(preds.get(t["symbol"]))}
+{prediction_view.block(preds.get(t["symbol"]))}</details>
 <button type="button" class="quiet small" data-exclude="{e(t["symbol"])}">Not on EasyEquities</button></article>"""
 
 
@@ -37,12 +39,11 @@ def _row(x: dict) -> str:
             f'<td class="{tone(x["voo_ret"])}">{pct(x["voo_ret"])}</td></tr>')
 
 
-def _record(rows: list[dict]) -> str:
+def record(rows: list[dict]) -> str:
     if not rows:
         return '<p class="hint">The record starts with the first trades above. No real money.</p>'
     body = "".join(_row(x) for x in rows)
-    return f"""<h3 class="plan-sub">Paper record <span class="muted">no real money</span></h3>
-<div class="table-wrap"><table class="data swing-record"><thead><tr><th>Trade</th><th>Bought on</th><th>Entry</th><th>Price now / exit</th>
+    return f"""<div class="table-wrap"><table class="data swing-record"><thead><tr><th>Trade</th><th>Bought on</th><th>Entry</th><th>Price now / exit</th>
 <th>Status</th><th>Return after fees</th><th>VOO same period</th></tr></thead><tbody>{body}</tbody></table></div>
 <p class="hint">Closed trades are net of about {FEES:.1f}% round-trip fees (a US buy and a US sell; no rand conversion, since the money
 is already in dollars). Open trades show the return so far as if sold now, also after fees. Trades settle on daily closes, so a fast drop can end
@@ -77,5 +78,4 @@ Then the options scan decides when: a Contrarian Bid (down against the market th
 options pricing in a move of 100% a year or less, not down more than 35% this month. A company reporting within 7 days is skipped ("Wait until after results"); a missing date never blocks.
 Up today and money moving into its sector rank higher; one per sector, at most 5. <b>Sell if below</b> is the bigger of 4% or 1.2 times
 the move options expect over two weeks. <b>Take profit at</b> is twice that distance above the entry. If neither is hit, give it
-28 days. Buy in pieces at the price levels shown, not all at once.</p></details>
-{_record(r.get("swing_record") or [])}</section>"""
+28 days. Buy in pieces at the price levels shown, not all at once.</p></details></section>"""

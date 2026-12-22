@@ -2,13 +2,12 @@
 scan control), passed in so this file never imports it. Every handler takes the parsed JSON object and returns (status, body)."""
 import re
 
-from .. import breaking, holdings, settings, store
-from . import chat, money_ctx, plan_view
+from .. import bought, breaking, holdings, monthly, settings, store
+from . import chat, home_view, money_ctx
 
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 NOT_A_TICKER = (400, {"error": "Not a ticker."})
-NOT_A_NUMBER = (400, {"error": "Not a number."})
 
 
 def host_ok(header: str, port: int) -> bool:
@@ -70,23 +69,37 @@ def _settings(data, app):
     return 200, {"sec_contact": contact}
 
 
-def _amounts(data, app):
-    values = {}
-    for key in plan_view.DEFAULT_AMOUNTS:
-        if key in data:
-            try:
-                values[key] = max(0.0, min(float(data[key]), 1e9))
-            except (TypeError, ValueError):
-                return NOT_A_NUMBER
-    return 200, {"amounts": app.save_amounts(app.month_key(), values)}
-
-
-def _plan(data, app):
+def _typed(data) -> tuple[float, dict]:
+    """The amount and the two options from the first screen. ValueError with the sentence to show when they can't be used."""
+    amount = monthly.parse_amount(data.get("amount"))
+    if amount is None:
+        raise ValueError("Type an amount and the split shows here.")
     try:
-        amount = max(0.0, min(float(data.get("usd", 0)), 1e9))
-    except (TypeError, ValueError):
-        return NOT_A_NUMBER
-    return 200, {"rows": app.plan_rows(amount)}
+        most = monthly.parse_amount(data.get("tfsa_max"))
+    except ValueError:
+        raise ValueError("The monthly TFSA amount should be rand, like 3000.") from None
+    return amount, {"stocks": data.get("stocks") is not False, "tfsa_max": most}
+
+
+def _split(data, app):
+    """The first screen: one amount, the drawn split back. A blank or unreadable amount gets a sentence and is never saved."""
+    try:
+        amount, options = _typed(data)
+    except ValueError as error:
+        return 200, {"html": home_view.say(str(error)), "note": ""}
+    return 200, app.split_answer(amount, options, data.get("save") is True)
+
+
+def _bought(data, app):
+    """Tick or untick one line: the line as it was on screen, plus the amount and options it was drawn for."""
+    symbol, rand = _ticker(data), data.get("rand")
+    if not symbol or data.get("account") not in bought.ACCOUNTS or type(rand) is not int or type(data.get("on")) is not bool:
+        return 400, {"error": "That tick didn't make sense."}
+    try:
+        amount, options = _typed(data)
+    except ValueError as error:
+        return 400, {"error": str(error)}
+    return 200, app.tick_answer(amount, options, data["account"], symbol, rand, data["on"])
 
 
 def _ask(data, app):
@@ -109,8 +122,8 @@ def _ask(data, app):
         return 200, {"error": str(error)}
 
 
-ROUTES = {"/accept": _accept, "/run": _run, "/watch": _watch, "/exclude": _exclude, "/include": _include,"/theme": _theme, "/settings": _settings, "/amounts": _amounts,
-          "/plan": _plan, "/ask": _ask}
+ROUTES = {"/accept": _accept, "/run": _run, "/watch": _watch, "/exclude": _exclude, "/include": _include,"/theme": _theme, "/settings": _settings, "/split": _split, "/bought": _bought,
+          "/ask": _ask}
 
 
 def dispatch(path: str, data: dict, app) -> tuple[int, dict]:

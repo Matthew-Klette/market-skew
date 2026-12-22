@@ -1,6 +1,6 @@
 """Ten years of month-end prices for the user's funds, turned into monthly total returns in rand, kept in data/history.json.
-Yahoo adjusted closes (dividends included) for SYG500.JO and STXNDQ.JO (cents, /100), VOO, SCHD, QQQ, VOOG, plus USD/ZAR,
-so a dollar fund is measured the way the user feels it: in rand. SYG500 and STXNDQ are young; earlier months borrow VOO and
+Yahoo adjusted closes (dividends included) for STX500.JO and STXNDQ.JO (cents, /100), VOO, SCHD, QQQ, VOOG, plus USD/ZAR,
+so a dollar fund is measured the way the user feels it: in rand. STX500 and STXNDQ are young; earlier months borrow VOO and
 QQQ in rand and say so. The page only reads (`cached`); the scan (weekly) and `skew history` call `refresh`."""
 import datetime as dt
 import time
@@ -9,11 +9,11 @@ from pathlib import Path
 from . import cache
 from .cache import DATA
 
-YAHOO = {"SYG500": "SYG500.JO", "STXNDQ": "STXNDQ.JO", "VOO": "VOO", "SCHD": "SCHD", "QQQ": "QQQ", "VOOG": "VOOG", "USDZAR": "ZAR=X"}
+YAHOO = {"STX500": "STX500.JO", "STXNDQ": "STXNDQ.JO", "VOO": "VOO", "SCHD": "SCHD", "QQQ": "QQQ", "VOOG": "VOOG", "USDZAR": "ZAR=X"}
 NAMES = tuple(YAHOO)
-JSE = ("SYG500", "STXNDQ")
+JSE = ("STX500", "STXNDQ")
 FUNDS = tuple(n for n in NAMES if n != "USDZAR")
-PROXY = {"SYG500": "VOO", "STXNDQ": "QQQ"}
+PROXY = {"STX500": "VOO", "STXNDQ": "QQQ"}
 YEARS = 11  # a few months over ten, because the newest month is dropped (still open)
 STALE_DAYS = 7
 TIMEOUT_SECONDS = 20

@@ -2,7 +2,7 @@
 Every number comes from the saved inputs and cached prices; nothing is fetched here."""
 from .. import money_rules, system
 from . import goal_view, holdings_view, risk_view
-from .fmt import e
+from .fmt import e, fold
 
 LABELS = {"take_home": "Monthly take-home", "expenses": "Monthly expenses", "rent": "Monthly rent",
           "emergency": "Emergency fund balance", "tfsa_year": "TFSA put in this tax year (Mar to Feb)",
@@ -48,7 +48,7 @@ def _rule(r: dict) -> str:
 
 def tfsa_block(room: dict) -> str:
     warn = f'<p class="notice" role="note">{e(room["warning"])}</p>' if room["warning"] else ""
-    return f"""<section class="block"><div class="block-head"><h2>TFSA room</h2><span class="hint">Tax year {e(room["year_label"])}. SARS limits: R36,000 a year, R500,000 for life.</span></div>
+    return f"""<section class="block"><div class="block-head"><h2>TFSA room</h2><span class="hint">Tax year {e(room["year_label"])}. SARS limits: R{money_rules.TFSA_YEAR:,.0f} a year, R{money_rules.TFSA_LIFE:,.0f} for life. Money you took out of an old TFSA still counts towards the lifetime limit.</span></div>
 <div class="tiles tiles-3"><div class="tile"><div class="tile-label">Left this tax year</div><div class="tile-value">{rand(room["year_left"])}</div></div>
 <div class="tile"><div class="tile-label">Left for life</div><div class="tile-value">{rand(room["life_left"])}</div></div>
 <div class="tile"><div class="tile-label">You can still put in</div><div class="tile-value">{rand(room["room"])}</div><div class="tile-note">the smaller of the two</div></div></div>
@@ -61,10 +61,25 @@ def rules_block(inputs: dict, rows: list[dict], invested: float) -> str:
     return f"""<section class="block"><div class="block-head"><h2>Money rules</h2><span class="hint">A common rule of thumb, not advice. Your numbers stay on this {system.DEVICE}.</span></div>
 <form class="money-form" data-money-form>{fields}<button type="submit">Save</button> <span class="hint" data-money-status></span></form>
 <div class="meters">{bars}</div>
-<p class="hint">Invested each month uses this month's TFSA and USD amounts from Picks ({rand(invested)}). Rules of thumb: invest about 20% of take-home, keep 3 months of expenses as an emergency fund, rent about 35% or less, living costs about 50%, about 5% for fun.</p></section>"""
+<p class="hint">Invested each month uses this month's TFSA and USD amounts from the first screen ({rand(invested)}). Rules of thumb: invest about 20% of take-home, keep 3 months of expenses as an emergency fund, rent about 35% or less, living costs about 50%, about 5% for fun.</p></section>"""
+
+
+def _headline(ctx: dict, room: dict) -> str:
+    """The one number at the top: what the holdings are worth, or the TFSA room left while no units are filled in."""
+    total = ctx["weights"]["total"]
+    number, label = (total, "in what you hold, at the last saved prices") if total else (room["room"], "of TFSA room left this tax year")
+    return f'<section class="headline"><p class="headline-number">{rand(number)}</p><p class="headline-label">{e(label)}</p></section>'
 
 
 def page(ctx: dict) -> str:
+    """One number, then a closed row per subject. Nothing is left out: every section opens in place."""
     rows = money_rules.rules(ctx["inputs"], ctx["invested"])
     room = money_rules.tfsa(ctx["inputs"], ctx["tfsa_monthly"], ctx["today"])
-    return rules_block(ctx["inputs"], rows, ctx["invested"]) + tfsa_block(room) + holdings_view.page(ctx) + goal_view.block(ctx["goal"]) + risk_view.block(ctx["risk"])
+    count = len(ctx["holdings"])
+    return _headline(ctx, room) + '<div class="folds">' + "".join((
+        fold("holdings", "What I own", f"{count} holding{'' if count == 1 else 's'}", holdings_view.editor(ctx["holdings"], ctx["values"])),
+        fold("balance", "Balance", "Your mix against your targets", holdings_view.balance(ctx)),
+        fold("tfsa", "TFSA", f"{rand(room['room'])} of room left", tfsa_block(room)),
+        fold("budget", "My numbers", "Take-home, expenses, emergency fund, TFSA so far", rules_block(ctx["inputs"], rows, ctx["invested"])),
+        fold("goal", "Will I get there?", "Your goal and milestones", goal_view.block(ctx["goal"])),
+        fold("risk", "What a bad year looks like", "From real past falls", risk_view.block(ctx["risk"])))) + "</div>"

@@ -3,13 +3,13 @@ import pytest
 from market_skew import allocation, rebalance as r
 
 HOLD = [{"symbol": "VOO", "account": "usd", "units": 10}, {"symbol": "QQQ", "account": "usd", "units": 10},
-        {"symbol": "AAPL", "account": "usd", "units": 5}, {"symbol": "SYG500", "account": "tfsa", "units": 100}]
+        {"symbol": "AAPL", "account": "usd", "units": 5}, {"symbol": "STX500", "account": "tfsa", "units": 100}]
 CLOSES = {"VOO": 500.0, "QQQ": 600.0, "AAPL": 200.0}
-QUOTES = {"SYG500": {"price": 20.0}}
+QUOTES = {"STX500": {"price": 20.0}}
 
 
 def test_sleeve_of_known_funds_and_default_stock():
-    assert r.sleeve_of("VOO") == r.sleeve_of("SYG500") == r.sleeve_of("SCHD") == "broad"
+    assert r.sleeve_of("VOO") == r.sleeve_of("STX500") == r.sleeve_of("SCHD") == "broad"
     assert r.sleeve_of("QQQ") == r.sleeve_of("STXNDQ") == r.sleeve_of("VOOG") == "growth"
     assert r.sleeve_of("AAPL") == "stock"
 
@@ -18,13 +18,13 @@ def test_values_convert_usd_at_the_cached_rate_and_skip_unpriced():
     vals = r.values(HOLD + [{"symbol": "ZZZ", "account": "usd", "units": 1}, {"symbol": "KO", "account": "usd", "units": None}],
                     CLOSES, QUOTES, rate=18.0)
     by = {v["symbol"]: v for v in vals}
-    assert by["VOO"]["rand"] == 10 * 500 * 18 and by["SYG500"]["rand"] == 2000
+    assert by["VOO"]["rand"] == 10 * 500 * 18 and by["STX500"]["rand"] == 2000
     assert by["ZZZ"]["rand"] is None and by["KO"]["rand"] is None
 
 
 def test_values_without_a_rate_leave_usd_unvalued():
     by = {v["symbol"]: v for v in r.values(HOLD, CLOSES, QUOTES, rate=None)}
-    assert by["VOO"]["rand"] is None and by["SYG500"]["rand"] == 2000
+    assert by["VOO"]["rand"] is None and by["STX500"]["rand"] == 2000
 
 
 def test_actual_weights_sum_to_one_and_none_without_units():
@@ -89,7 +89,7 @@ def test_clean_targets_validates_percent_and_defaults():
 
 
 def test_all_six_funds_count_as_etfs_and_single_stocks_do_not():
-    assert set(r.ETFS) == {"VOO", "SYG500", "SCHD", "QQQ", "STXNDQ", "VOOG"}
+    assert set(r.ETFS) == {"VOO", "STX500", "SCHD", "QQQ", "STXNDQ", "VOOG"}
     vals = [{"symbol": s, "rand": 100.0, "sleeve": r.sleeve_of(s)} for s in sorted(r.ETFS)]
     assert r.etf_share(vals)["share"] == 1.0
     assert r.etf_share([{"symbol": "AAPL", "rand": 100.0, "sleeve": "stock"}])["share"] == 0.0

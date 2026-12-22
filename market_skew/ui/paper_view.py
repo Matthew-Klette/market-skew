@@ -1,5 +1,7 @@
 """The Paper fund page: the Picks traded on an Alpaca practice account (fake money), read live from Alpaca, vs VOO."""
-from .. import broker
+import datetime as dt
+
+from .. import broker, cloud
 from .fmt import e, money, pct, tone
 
 STATE = {"waiting": "Buy waiting for the open", "filled": "Holding", "selling": "Selling at the open", "closed": "Sold",
@@ -12,8 +14,22 @@ def _tile(label: str, value: str, note: str, cls: str = "") -> str:
 
 
 def gather(conn) -> dict:
-    """Everything the page shows. Network errors become a message, never a crash."""
-    ctx = {"on": broker.enabled(), "trades": broker.trades(conn), "log": broker.log_lines(conn), "start": broker.start(conn)}
+    """Everything the page shows. Network errors become a message, never a crash. With the cloud fund set up, the
+    record (trades, log, start) comes from the cloud; prices still come straight from Alpaca when the keys are here."""
+    if cloud.enabled():
+        ctx = {"on": True, "trades": [], "log": [], "start": None}
+        try:
+            got = cloud.state()
+            ctx.update(trades=got.get("trades") or [], start=got.get("start"),
+                       log=[(r["at"], r["line"]) for r in got.get("log") or []],
+                       cloud={"last_tick": got.get("last_tick"), "last_error": got.get("last_error")})
+        except cloud.CloudError as error:
+            ctx["error"] = str(error)
+            return ctx
+        if not broker.enabled():
+            return ctx
+    else:
+        ctx = {"on": broker.enabled(), "trades": broker.trades(conn), "log": broker.log_lines(conn), "start": broker.start(conn)}
     if not ctx["on"]:
         return ctx
     try:
@@ -58,6 +74,29 @@ def _trades(rows: list[dict]) -> str:
             f'<th>Status</th><th>Result</th><th>Note</th></tr></thead><tbody>{body}</tbody></table></div>')
 
 
+def _local(stamp: str | None) -> str:
+    """The Worker writes UTC times ending in Z; show them in this Mac's time. Older Mac lines are already local."""
+    if not stamp:
+        return "not yet"
+    try:
+        when = dt.datetime.fromisoformat(stamp)
+    except ValueError:
+        return stamp
+    if when.tzinfo is not None:
+        when = when.astimezone().replace(tzinfo=None)
+    return when.strftime("%Y-%m-%d %H:%M")
+
+
+def _cloud_note(info: dict | None) -> str:
+    if not info:
+        return ""
+    note = (f'<p class="hint">Runs in the cloud around the clock, so this Mac can be off. Last check {e(_local(info.get("last_tick")))}.'
+            "</p>")
+    if info.get("last_error"):
+        note += f'<p class="notice">The cloud fund keeps retrying after an error: {e(info["last_error"])}</p>'
+    return note
+
+
 def page(ctx: dict) -> str:
     head = ('<div class="block-head"><h2>Paper fund</h2><span class="hint">The Picks, bought and sold for you on an Alpaca '
             '<b>practice account with fake money</b>. No real money is ever used.</span></div>')
@@ -90,8 +129,9 @@ ALPACA_PAPER_BUDGET_ZAR=7000</pre><p class="hint">Market Skew only talks to Alpa
     elif acct:
         tiles = '<p class="hint">The fund starts at the next update (it needs the rand rate to turn the budget into dollars).</p>'
     error = f'<p class="notice">{e(ctx["error"])}</p>' if ctx.get("error") else ""
+    error += _cloud_note(ctx.get("cloud"))
     plans = {t["symbol"]: t for t in ctx["trades"] if t["state"] in ("waiting", "filled", "selling")}
-    log = "".join(f'<li><span class="muted">{e(at.replace("T", " ")[:16])}</span> {e(line)}</li>' for at, line in ctx["log"])
+    log = "".join(f'<li><span class="muted">{e(_local(at))}</span> {e(line)}</li>' for at, line in ctx["log"])
     return f"""<section class="block">{head}{error}{tiles}
 <h3 class="plan-sub">Holding now</h3>{_positions(ctx.get("positions") or [], plans)}
 <h3 class="plan-sub">Every trade</h3>{_trades(ctx["trades"])}

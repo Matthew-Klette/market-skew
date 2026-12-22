@@ -5,6 +5,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+if sys.argv[1:2] == ["app"] or "--exit-with-parent" in sys.argv:  # the app is opening: get the latest version first
+    from market_skew import updater
+
+    updater.on_open()
+    for name in [n for n in sys.modules if n.split(".")[0] == "market_skew"]:
+        del sys.modules[name]  # so everything below loads from the new files
+
 from market_skew.cli import main  # noqa: E402
 
 sys.exit(main())

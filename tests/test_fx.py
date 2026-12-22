@@ -38,9 +38,9 @@ def test_jse_prices_divide_cents_and_cache(tmp_path):
     calls = []
     def fetch(symbol):
         calls.append(symbol)
-        return {"SYG500.JO": 8123.0, "STXNDQ.JO": 5000.0}[symbol]
+        return {"STX500.JO": 8123.0, "STXNDQ.JO": 5000.0}[symbol]
     out = jse.refresh(tmp_path, "2026-11-18", fetch)
-    assert out["SYG500"]["price"] == pytest.approx(81.23)
+    assert out["STX500"]["price"] == pytest.approx(81.23)
     assert out["STXNDQ"]["price"] == pytest.approx(50.0)
     jse.refresh(tmp_path, "2026-11-18", fetch)
     assert len(calls) == 2
@@ -52,7 +52,7 @@ def test_jse_failure_skips_that_symbol(tmp_path):
             raise OSError
         return 8000.0
     out = jse.refresh(tmp_path, "2026-11-18", fetch)
-    assert "STXNDQ" not in out and out["SYG500"]["price"] == 80.0
+    assert "STXNDQ" not in out and out["STX500"]["price"] == 80.0
 
 
 def test_cached_reads_only_and_is_none_when_empty(tmp_path):
@@ -79,11 +79,11 @@ def test_jse_partial_failure_retries_only_the_missing_symbol_after_the_wait(tmp_
             raise OSError
         return 8000.0
     first = jse.refresh(tmp_path, "2026-11-18", fetch, now=0.0)
-    assert list(first) == ["SYG500"]
+    assert list(first) == ["STX500"]
     jse.refresh(tmp_path, "2026-11-18", fetch, now=60.0)       # still backing off: no calls
-    assert calls == ["SYG500.JO", "STXNDQ.JO"]
+    assert calls == ["STX500.JO", "STXNDQ.JO"]
     both = jse.refresh(tmp_path, "2026-11-18", fetch, now=1000.0)
-    assert set(both) == {"SYG500", "STXNDQ"} and calls[2:] == ["STXNDQ.JO"]
+    assert set(both) == {"STX500", "STXNDQ"} and calls[2:] == ["STXNDQ.JO"]
 
 
 def test_jse_keeps_last_good_price_with_its_date_when_a_new_day_fails(tmp_path):
@@ -91,5 +91,5 @@ def test_jse_keeps_last_good_price_with_its_date_when_a_new_day_fails(tmp_path):
     def boom(symbol):
         raise OSError
     out = jse.refresh(tmp_path, "2026-11-18", boom, now=0.0)
-    assert out["SYG500"] == {"price": 80.0, "date": "2026-11-17"}
-    assert jse.cached(tmp_path)["SYG500"]["date"] == "2026-11-17"
+    assert out["STX500"] == {"price": 80.0, "date": "2026-11-17"}
+    assert jse.cached(tmp_path)["STX500"]["date"] == "2026-11-17"

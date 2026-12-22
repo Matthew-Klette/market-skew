@@ -9,13 +9,14 @@ import sys
 import threading
 import time
 import urllib.parse
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .. import atomic, breaking, buynow, funds, fx, holdings, jse, prediction, scan, store, system
+from .. import allocation, atomic, bought, breaking, buynow, funds, fx, holdings, jse, money_rules, monthly, prediction, scan, store, system
 from ..backtest import summary
 from ..picks import holdings_check, without
-from . import money_ctx, money_view, paper_view, plan_view, research_view, routes, views
+from . import home_view, money_ctx, money_view, paper_view, plan_view, research_view, routes, views
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -32,7 +33,7 @@ WATCH_LOCK = threading.Lock()
 PREFS_LOCK = threading.Lock()
 MAX_BODY = 32 * 1024
 TOKEN = secrets.token_urlsafe(24)
-VIEW_PATHS = {"/": "picks", "/money": "money", "/market": "overview", "/research": "research", "/stocks": "stocks", "/backtest": "backtest", "/how": "how", "/paper": "paper"}
+VIEW_PATHS = {"/": "home", "/picks": "picks", "/more": "more", "/money": "money", "/market": "overview", "/research": "research", "/stocks": "stocks", "/backtest": "backtest", "/how": "how", "/paper": "paper"}
 CARD = re.compile(r"/research/([^/]+)")
 
 
@@ -43,10 +44,21 @@ def prefs() -> dict:
         return {}
 
 
+def keep_unreadable() -> None:
+    """A settings file that can't be read is set aside before a save replaces it, so nothing in it is lost."""
+    try:
+        json.loads(PREFS.read_text())
+    except FileNotFoundError:
+        return
+    except ValueError:
+        os.replace(PREFS, PREFS.with_name(f"{PREFS.name}.unreadable-{datetime.datetime.now():%Y%m%d-%H%M%S}"))
+
+
 def update_prefs(change) -> None:
     """Read, change and write prefs under one lock; the write is a temp file renamed into place, so a crash or a second
     request never leaves a half-written file. `change(saved)` returns the keys to set."""
     with PREFS_LOCK:
+        keep_unreadable()
         merged = {**prefs(), **change(prefs())}
         temp = PREFS.with_name(PREFS.name + ".tmp")
         temp.write_text(json.dumps(merged))
@@ -71,12 +83,6 @@ def amounts_for(month: str, saved: dict | None = None) -> dict:
     return out
 
 
-def amounts_set(month: str, saved: dict | None = None) -> bool:
-    """False on a fresh install: nothing saved for this month yet, so Picks asks instead of assuming."""
-    stored = ((saved if saved is not None else prefs()).get("amounts") or {}).get(month) or {}
-    return any(isinstance(stored.get(k), (int, float)) and stored[k] > 0 for k in plan_view.DEFAULT_AMOUNTS)
-
-
 def save_amounts(month: str, values: dict) -> dict:
     """Merge into that month's amounts (other months untouched) and return them."""
     merged: dict = {}
@@ -86,6 +92,95 @@ def save_amounts(month: str, values: dict) -> dict:
         return {"amounts": {**(saved.get("amounts") or {}), month: dict(merged)}}
     update_prefs(change)
     return merged
+
+
+def month_total(saved: dict | None = None) -> tuple[float | None, bool]:
+    """(this month's total in rand, carried over?). A new month starts from the last month that had money in it; None on a fresh install."""
+    stored = (saved if saved is not None else prefs()).get("amounts") or {}
+    month = month_key()
+    if month in stored:
+        return sum(amounts_for(month, {"amounts": stored}).values()), False
+    for earlier in sorted((m for m in stored if m < month), reverse=True):
+        total = sum(amounts_for(earlier, {"amounts": stored}).values())
+        if total > 0:
+            return total, True
+    return None, False
+
+
+def split_options(saved: dict) -> dict:
+    """The two choices under the amount: include single stocks (on unless switched off) and a monthly TFSA maximum."""
+    chosen = saved.get("invest") if isinstance(saved.get("invest"), dict) else {}
+    most = chosen.get("tfsa_max")
+    return {"stocks": chosen.get("stocks") is not False,
+            "tfsa_max": float(most) if isinstance(most, (int, float)) and not isinstance(most, bool) and most >= 0 else None}
+
+
+def month_split(amount: float, report: dict | None, saved: dict, **options) -> dict:
+    """The split every page shows: monthly.split fed from the saved report, the cached rate and the prefs."""
+    report = report or {}
+    return monthly.split(amount, report.get("funds") or {}, report.get("swing") or [], (fx.cached() or {}).get("rate"),
+                         money=money_rules.current(saved), tilt=money_ctx.plan_lean(report, saved).get("drift_tilt"),
+                         **{**split_options(saved), **options})
+
+
+def month_plan(amount: float, report: dict | None, saved: dict, **options) -> dict:
+    """month_split with this month's ticks on it: what is already in stays put and only the rest follows the scan."""
+    report, chosen = report or {}, {**split_options(saved), **options}
+    fresh = month_split(amount, report, saved, **chosen)
+    plan = bought.read(saved, month_key())
+    signals, picks, rate = report.get("funds") or {}, report.get("swing") or [], (fx.cached() or {}).get("rate")
+    resplit = partial(allocation.allocate_whole, fund_signals=signals, candidates=[], rate=rate,
+                      tilt=money_ctx.plan_lean(report, saved).get("drift_tilt"))
+    r = bought.apply(plan, fresh, chosen, resplit)
+    return {**r, "lines": bought.priced(r["lines"], signals, picks, rate)} if plan else r
+
+
+def month_amounts() -> dict:
+    """TFSA and USD parts of this month's amount. Signals move money between funds, never between the accounts."""
+    saved = prefs()
+    total, _ = month_total(saved)
+    r = month_plan(total or 0.0, None, saved)
+    return {"tfsa": float(r["tfsa"]), "usd": float(r["usd"])}
+
+
+def latest_report() -> dict | None:
+    with store.connect() as conn:
+        report = store.report(conn)
+    return on_screen(report) if report else None
+
+
+def split_answer(amount: float, options: dict, save: bool) -> dict:
+    """What POST /split returns: the drawn lines and the single-stocks note. Saves the month and the options when asked."""
+    report, saved = latest_report(), prefs()
+    r = month_plan(amount, report, saved, **options)
+    if save:
+        save_amounts(month_key(), {"tfsa": float(r["tfsa"]), "usd": float(r["usd"])})
+        save_prefs({"invest": options})
+    return _drawn(r, report, options)
+
+
+def _drawn(r: dict, report: dict | None, options: dict) -> dict:
+    return {"html": home_view.result(r), "note": home_view.stock_note(r, (report or {}).get("swing") or [], options["stocks"])}
+
+
+def tick_answer(amount: float, options: dict, account: str, symbol: str, rand: int, on: bool) -> dict:
+    """What POST /bought returns: the list drawn again with that line ticked or unticked, saved with the amount it belongs to.
+    "stale" when the line is no longer on the list (a scan finished since it was drawn): nothing is saved and the page says so."""
+    report, month, found = latest_report(), month_key(), False
+
+    def change(saved: dict) -> dict:
+        nonlocal found
+        r = month_plan(amount, report, saved, **options)
+        found, plan = bought.mark(r, options, account, symbol, rand, datetime.date.today().isoformat() if on else None)
+        if not found:
+            return {}
+        months = {k: v for k, v in (saved.get("bought") or {}).items() if k != month}
+        ticks = {"bought": {**months, month: plan} if plan else months}
+        r = month_plan(amount, report, {**saved, **ticks}, **options)  # an untick can lower a month held up by its ticks
+        return {**ticks, "invest": options,
+                "amounts": {**(saved.get("amounts") or {}), month: {"tfsa": float(r["tfsa"]), "usd": float(r["usd"])}}}
+    update_prefs(change)
+    return {**_drawn(month_plan(amount, report, prefs(), **options), report, options), "stale": not found}
 
 
 def toggle_watch(symbol: str) -> bool:
@@ -140,7 +235,22 @@ def _picks(report: dict) -> str:
     buys = {h["symbol"]: holdings.buy_price(h) for h in holdings.load() if holdings.buy_price(h)}
     shown = {**report, **money_ctx.plan_lean(report, prefs()), "jse": quotes, "holdings": mine, "last_buys": buys, "rate_date": (rate or {}).get("date"),
              "forecaster_missing": not prediction.available() and not report.get("predictions")}
-    return views.picks_page(shown, amounts_for(month_key()), (rate or {}).get("rate"), amounts_set(month_key()))
+    total, _ = month_total()
+    shown["plan_stocks"] = split_options(prefs())["stocks"]
+    if bought.read(prefs(), month_key()):
+        shown["plan_lines"] = [x for x in month_plan(total or 0.0, report, prefs())["lines"] if x["account"] == "usd"]
+    return views.picks_page(shown, month_amounts(), (rate or {}).get("rate"), bool(total))
+
+
+def _home(report: dict | None) -> str:
+    saved = prefs()
+    total, carried = month_total(saved)
+    options = split_options(saved)
+    r = month_plan(total, report, saved) if total is not None else None
+    money = money_rules.current(saved)
+    picks = (report or {}).get("swing") or []
+    return home_view.page(r, carried, options["stocks"], options["tfsa_max"], int(money_rules.tfsa(money, 0.0)["room"]), money.get("tfsa_year", 0.0),
+                          (report or {}).get("date"), home_view.stock_note(r, picks, options["stocks"]) if r else "", (report or {}).get("buy_now"))
 
 
 def sentinel_chip(row: dict) -> dict:
@@ -156,22 +266,12 @@ def sentinel_brief(report: dict, scores: list[dict]) -> list[dict]:
 
 
 def on_screen(report: dict) -> dict:
-    """What the Picks page and the /plan table both use: the picks without the names you can't buy. Reads saved data only."""
+    """What the first screen and the Picks page both use: the picks without the names you can't buy. Reads saved data only."""
     skip = holdings.excluded()
     if report.get("swing") is None:
         return report
     hidden = [p["symbol"] for p in report["swing"] if p["symbol"] in skip]
     return {**report, "swing": without(report["swing"], skip), "swing_hidden": hidden}
-
-
-def plan_rows(amount: float) -> str:
-    """USD table rows for an amount, from the latest report (same exclusions as the page)."""
-    with store.connect() as conn:
-        report = store.report(conn) or {}
-    report = on_screen(report) if report.get("date") else report
-    rate = (fx.cached() or {}).get("rate")
-    report = {**report, **money_ctx.plan_lean(report, prefs())}
-    return plan_view.usd_body(plan_view.usd_lines(report, amount, rate), rate)
 
 
 def render(path: str, query: dict) -> tuple[int, str]:
@@ -183,17 +283,20 @@ def render(path: str, query: dict) -> tuple[int, str]:
     if not view:
         return 404, "Not found"
     date = query.get("date", [None])[0]
-    date = date if date and DATE.match(date) else None
+    date = date if date and DATE.match(date) and view in views.DATED else None
     with store.connect() as conn:
         dates = store.report_dates(conn)
         report = store.report(conn, date) or store.report(conn)
         history = store.history(conn) if view == "backtest" else None
         scores = []
-        if view in ("research", "picks"):  # adjusted scores: the stored Quality score rows minus Claude's saved deductions
+        if view in ("research", "picks", "home"):  # adjusted scores: the stored Quality score rows minus Claude's saved deductions
             scores = breaking.apply(store.sentinel(conn, report["date"] if report else None)[1], store.breaking(conn))
     if report:  # stars and warning lights follow the live watchlist, not the one saved with the scan
         watching = scan.watchlist()
         report = {**report, "stocks": [{**s, "watch": s["symbol"] in watching} for s in report["stocks"]]}
+        if view == "home":
+            report = on_screen(report)
+            report["buy_now"] = buynow.check(report, scores, holdings.excluded())
         if view == "picks":
             with store.connect() as conn:
                 day = store.stocks_on(conn, report["date"])
@@ -210,6 +313,10 @@ def render(path: str, query: dict) -> tuple[int, str]:
     theme = prefs().get("theme", "system")
     if not prefs().get("accepted_terms"):  # a one-time "not financial advice" screen before anything else
         body = views.accept_gate()
+    elif view == "home":
+        body = _home(report)
+    elif view == "more":
+        body = views.more()
     elif view == "how":
         body = views.how(prefs().get("sec_contact") or "")
     elif view == "backtest":
@@ -220,9 +327,9 @@ def render(path: str, query: dict) -> tuple[int, str]:
     elif view == "research":
         body = research_view.page(scores, report, symbol)
     elif view == "money":
-        body = money_view.page(money_ctx.page_ctx(report, prefs(), amounts_for(month_key())))
+        body = money_view.page(money_ctx.page_ctx(report, prefs(), month_amounts()))
     elif not report:
-        body = views.empty_state() + (plan_view.first_run() if view == "picks" and not amounts_set(month_key()) else "")
+        body = views.empty_state()
     else:
         body = {"overview": views.overview, "stocks": views.stocks}.get(view, lambda r: _picks(r))(report)
     return 200, views.shell(view, dict((k, l) for k, _, l in views.TABS)[view], body, report, dates, TOKEN, theme, status)

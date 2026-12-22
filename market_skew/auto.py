@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import broker, scan, store, system
+from . import broker, cloud, scan, store, system
 
 LABEL = "com.marketskew.daily"
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,7 +32,7 @@ def run(log=print) -> str:
             log(f"auto: {error}")
             return "busy"
         return "scanned"
-    if broker.enabled() and latest:
+    if (broker.enabled() or cloud.enabled()) and latest:
         with store.connect() as conn:
             if broker.synced_for(conn) != latest["date"]:
                 broker.safe_sync(conn, latest, latest["date"], log=log)

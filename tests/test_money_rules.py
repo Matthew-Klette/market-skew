@@ -41,23 +41,23 @@ def test_missing_take_home_gives_no_ratios_and_no_crash():
 
 def test_tfsa_room_uses_the_smaller_of_year_and_lifetime():
     room = m.tfsa({"tfsa_year": 12000, "tfsa_life": 40000}, monthly=3000)
-    assert room["year_left"] == 24000 and room["life_left"] == 460000 and room["room"] == 24000
+    assert room["year_left"] == 34000 and room["life_left"] == 460000 and room["room"] == 34000
     assert m.tfsa({"tfsa_year": 0, "tfsa_life": 480000}, 0)["room"] == 20000
 
 
 def test_tfsa_monthly_line_exact_under_and_over():
-    assert "exactly" in m.tfsa({}, monthly=3000)["monthly_line"]
-    assert "R36,000" in m.tfsa({}, monthly=3000)["monthly_line"]
-    assert "unused" in m.tfsa({}, monthly=2000)["monthly_line"]
-    assert "over" in m.tfsa({}, monthly=4000)["monthly_line"]
+    assert "whole R46,000 limit" in m.tfsa({}, monthly=3833)["monthly_line"]
+    unused = m.tfsa({}, monthly=3000)["monthly_line"]
+    assert "R10,000 of the limit unused" in unused and "R3,833 a month uses all of it" in unused
+    assert "over" in m.tfsa({}, monthly=3834)["monthly_line"]
 
 
 def test_over_contribution_warns_with_sars_wording():
-    assert m.tfsa({"tfsa_year": 36000}, monthly=0, today=dt.date(2026, 11, 18))["warning"] is None
-    warn = m.tfsa({"tfsa_year": 37000}, monthly=0)["warning"]
+    assert m.tfsa({"tfsa_year": 46000}, monthly=0, today=dt.date(2026, 11, 18))["warning"] is None
+    warn = m.tfsa({"tfsa_year": 47000}, monthly=0)["warning"]
     assert "40%" in warn and "check with sars" in warn.lower()
-    day = dt.date(2026, 11, 18)  # 4 months left in the tax year: 30,000 + 4 x 3,000 goes over
-    assert m.tfsa({"tfsa_year": 30000}, monthly=3000, today=day)["warning"] is not None
+    day = dt.date(2026, 11, 18)  # 4 months left in the tax year: 40,000 + 4 x 3,000 goes over
+    assert m.tfsa({"tfsa_year": 40000}, monthly=3000, today=day)["warning"] is not None
     assert m.tfsa({"tfsa_year": 12000}, monthly=3000, today=day)["warning"] is None
     assert m.tfsa({}, 0, today=day)["months_left"] == 4 and m.tfsa({}, 0, today=dt.date(2027, 2, 3))["months_left"] == 1
 
@@ -68,3 +68,12 @@ def test_clean_inputs_rejects_junk_and_clamps():
     assert m.clean({"take_home": 1e12}) is None
     assert m.clean({"take_home": "20000", "bogus": 5}) == {"take_home": 20000.0}
     assert m.clean({}) == {}
+
+
+def test_tfsa_year_restarts_in_march_but_the_lifetime_figure_stays():
+    saved = {"money": {"tfsa_year": 46000, "tfsa_life": 90000}, "money_tax_year": "2026/27"}
+    assert m.current(saved, dt.date(2027, 2, 28))["tfsa_year"] == 46000
+    march = m.current(saved, dt.date(2027, 3, 1))
+    assert march["tfsa_year"] == 0 and march["tfsa_life"] == 90000
+    assert m.tfsa(march, 0, dt.date(2027, 3, 1))["room"] == m.TFSA_YEAR
+    assert m.current({"money": {"tfsa_year": 3000}}, dt.date(2027, 3, 1))["tfsa_year"] == 3000  # saved before the stamp existed

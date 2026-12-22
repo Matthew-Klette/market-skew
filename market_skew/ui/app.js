@@ -91,59 +91,71 @@
     location.reload();
   }));
 
-  // Monthly amounts on Picks: the plan updates as you type and is remembered for this month.
-  const planEl = document.querySelector("[data-plan]");
-  if (planEl) {
-    const cfg = JSON.parse(planEl.dataset.planConfig);
-    const rand = (v) => "R" + Math.round(v).toLocaleString("en-ZA").replace(/\u00a0/g, " ");
-    const tfsaFee = cfg.tfsaFee;
-    const inputs = [...planEl.querySelectorAll("[data-amount]")];
-    let planSeq = 0, planTimer;
-    const draw = (name, amount) => {
-      if (name === "usd") { // the server re-splits the money so rounding and tilts stay exact; wait for typing to pause
-        clearTimeout(planTimer);
-        planTimer = setTimeout(() => {
-          const seq = ++planSeq;
-          post("/plan", { usd: amount }).then((r) => {
-            const body = planEl.querySelector('table[data-block="usd"] tbody');
-            if (r.rows && body && seq === planSeq) body.innerHTML = r.rows; // an older answer never overwrites a newer one
-          }).catch(() => {});
-        }, 400);
+  // First screen: the split is drawn by the server as you type, and saved once you pause or leave the box.
+  const home = document.querySelector("[data-home]");
+  if (home) {
+    const amount = home.querySelector("[data-home-amount]");
+    const stocks = home.querySelector("[data-home-stocks]");
+    const most = home.querySelector("[data-home-tfsa]");
+    const out = home.querySelector("[data-home-result]");
+    let seq = 0, drawTimer, saveTimer, drawn = null;
+    const typed = () => ({ amount: amount.value, stocks: stocks.checked, tfsa_max: most.value });
+    const draw = (r) => {
+      // Only when it changed: redrawing under a click (leaving the amount box saves) would lose the tick.
+      if (r.html !== drawn) { out.innerHTML = r.html; drawn = r.html; } // built and escaped by the server
+      home.querySelector("[data-home-note]").textContent = r.note;
+    };
+    const send = async (save) => {
+      const mine = ++seq;
+      const r = await post("/split", { ...typed(), save })
+        .catch(() => ({ error: "The app did not answer. Try again." }));
+      if (mine !== seq) return; // an older answer never overwrites a newer one
+      if (r.error) { out.textContent = r.error; drawn = null; return; }
+      draw(r);
+    };
+    const saveNow = () => { clearTimeout(drawTimer); clearTimeout(saveTimer); send(true); };
+    [amount, most].forEach((box) => {
+      box.addEventListener("input", () => {
+        home.querySelector("[data-home-hint]").textContent = "";
+        clearTimeout(drawTimer); clearTimeout(saveTimer);
+        drawTimer = setTimeout(() => send(false), 120);
+        saveTimer = setTimeout(() => send(true), 700);
+      });
+      box.addEventListener("change", saveNow);
+      box.addEventListener("keydown", (ev) => { if (ev.key === "Enter") saveNow(); });
+    });
+    stocks.addEventListener("change", saveNow);
+    // Tick a line off once the money is in it. The server saves it and draws the list again.
+    out.addEventListener("change", async (ev) => {
+      const box = ev.target.closest("[data-bought]");
+      if (!box) return;
+      clearTimeout(drawTimer); clearTimeout(saveTimer);
+      const mine = ++seq;
+      const { account, symbol, rand } = box.dataset;
+      const on = box.checked;
+      const boxes = out.querySelectorAll("[data-bought]");
+      boxes.forEach((b) => { b.disabled = true; }); // one at a time, so an older answer never hides a newer tick
+      const r = await post("/bought", { ...typed(), account, symbol, rand: Number(rand), on }).catch(() => ({ error: "The app did not answer, so that wasn't saved. Try again." }));
+      if (mine !== seq) { send(false); return; } // typed meanwhile: draw what is true now
+      if (r.error) {
+        boxes.forEach((b) => { b.disabled = false; });
+        box.checked = !on;
+        out.querySelector("[data-bought-note]").textContent = r.error;
         return;
       }
-      planEl.querySelectorAll(`table[data-block="${name}"] tbody tr`).forEach((row) => {
-        const gross = amount * Number(row.dataset.w);
-        const fee = gross * tfsaFee;
-        const put = (cell, text) => { const c = row.querySelector(`[data-cell="${cell}"]`); if (c) c.textContent = text; };
-        put("rand", rand(gross));
-        put("usd", cfg.rate ? "$" + Math.round(gross / cfg.rate).toLocaleString("en-US") : "–");
-        put("fee", rand(fee));
-        put("net", rand(gross - fee));
-      });
-    };
-    let saveTimer;
-    inputs.forEach((input) => input.addEventListener("input", () => {
-      draw(input.dataset.amount, Math.max(0, Number(input.value) || 0));
-      clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => {
-        const body = {};
-        inputs.forEach((i) => { body[i.dataset.amount] = Math.max(0, Number(i.value) || 0); });
-        post("/amounts", body);
-      }, 600);
-    }));
+      drawn = null;
+      draw(r);
+      if (r.stale) out.querySelector("[data-bought-note]").textContent = "The split changed since this was drawn, so nothing was ticked. Check it and tick again.";
+      [...out.querySelectorAll("[data-bought]")].find((b) => b.dataset.account === account && b.dataset.symbol === symbol && b.checked === on)?.focus({ preventScroll: true });
+    });
+    amount.addEventListener("focus", () => amount.select());
   }
 
-  // First run on Picks: save the two monthly amounts, then reload so the plan appears.
-  const firstRun = document.querySelector("[data-first-run-form]");
-  if (firstRun) firstRun.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const body = {};
-    firstRun.querySelectorAll("[data-first-amount]").forEach((i) => { body[i.dataset.firstAmount] = Math.max(0, Number(i.value) || 0); });
-    const status = firstRun.querySelector("[data-first-run-status]");
-    if (!body.tfsa && !body.usd) { if (status) status.textContent = "Enter at least one amount."; return; }
-    const result = await post("/amounts", body).catch(() => ({ error: true }));
-    if (result.error) { if (status) status.textContent = "Could not save; try again."; return; }
-    location.reload();
+  // Rows that open in place stay open across the reload after a save.
+  document.querySelectorAll("details.fold[id]").forEach((row) => {
+    const key = `fold:${document.body.dataset.view}:${row.id}`;
+    try { if (sessionStorage.getItem(key)) row.open = true; } catch { /* storage off: rows just start closed */ }
+    row.addEventListener("toggle", () => { try { row.open ? sessionStorage.setItem(key, "1") : sessionStorage.removeItem(key); } catch { /* same */ } });
   });
 
   // Money tab: holdings editor, money inputs and sleeve targets. Each saves with its own button, then reloads.
@@ -291,6 +303,7 @@
 
   // Ask about this page.
   const chat = document.querySelector(".chat");
+  if (!chat) return; // the first screen, My money and More have no chat
   const opener = document.querySelector("[data-chat-open]");
   const log = chat.querySelector(".chat-log");
   const form = chat.querySelector("[data-chat-form]");

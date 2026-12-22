@@ -10,6 +10,19 @@ dollar account, checks your portfolio's balance, and shows whether your goal is 
 
 **Not financial advice.** See the section at the bottom.
 
+## Quick install
+
+**Mac:** open Terminal and paste:
+
+    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Matthew-Klette/market-skew/main/get.sh)"
+
+**Windows 10 or 11:** open PowerShell and paste:
+
+    irm https://raw.githubusercontent.com/Matthew-Klette/market-skew/main/get.ps1 | iex
+
+It gets the few tools the app needs, downloads it to your user folder and asks two questions. Enter your email at the second
+one: the SEC needs it before the app can download the company figures behind the picks.
+
 ## Install with Claude Code
 
 Paste this into Claude Code:
@@ -33,8 +46,18 @@ You need a Mac (macOS 13 or later), Apple's Command Line Tools and [uv](https://
 `~/Applications`, adds it to your Dock and then asks two optional questions (the Google predictor, and an email for SEC
 downloads). Flags: `--yes`, `--skip-tests`, `--app-dir DIR`, `--no-dock`, `--no-predictor`.
 
-To update: `git pull` and `./install.sh` again. Your own files (holdings, watchlist, settings, saved scans) are not
-touched.
+## Updates
+
+Updates install themselves: each time the app opens it gets the latest version of this repo (a few seconds). If the new
+version doesn't start, the previous one is put back. Without internet it opens as it is. Your own files (holdings,
+watchlist, settings, saved scans) are not touched. What happened is written to `data/logs/update.log`. This needs a copy
+made with `git clone`; a downloaded ZIP doesn't update itself.
+
+## Without Claude
+
+Claude is optional. Without Claude Code, "Ask about this page" is hidden and the counter-argument step is skipped, so
+picks use the plain Quality score and say "not yet checked by Claude", and the rare BUY NOW banner never shows for single
+stocks. The scan, scores, picks, monthly split and Google's prediction work the same.
 
 ## Install on Windows
 
@@ -50,21 +73,25 @@ PowerShell or Terminal and run these one at a time:
 `install.cmd` asks the same two questions as the Mac installer, then adds Market Skew to the Start menu and the desktop.
 It opens in its own window (Microsoft Edge in app mode with a separate profile, so it shares nothing with your browser).
 Closing the window stops the dashboard and any scan, as quitting does on a Mac. Flags: `-Yes`, `-SkipTests`,
-`-NoShortcuts`, `-NoPredictor`. To update: `git pull` and `.\install.cmd` again. To remove it: delete the folder, the two
+`-NoShortcuts`, `-NoPredictor`. It updates itself the same way when it opens. To remove it: delete the folder, the two
 "Market Skew" shortcuts and `%LOCALAPPDATA%\MarketSkew`.
 
 ## What you will see
 
 Screenshots go here:
 
+- This month (the first screen): type one amount and see how it splits, for example so much into the S&P 500 fund in your TFSA and so much
+  into US funds in the dollar account, with a reason for each line. TFSA first (up to a twelfth of the yearly limit), no line under R500. Tick each line once
+  your money is in: the month's list then stays as it is while later scans change the picks, and changing the amount only splits what's left
+- My money: the same Money pages as before, one row each: holdings, balance, TFSA room, your numbers, goal, a bad year
+- More: everything below
 - Picks: one method (a quality company at a good moment, scored, argued against by Claude, then timed from the options scan) with a buy price, a stop, a target and a time limit for each pick; your monthly plan built from it; the stocks you own
-- Money: your split across funds, a bad-year check, and whether your goal is on track
 - Market: today's read, where money is flowing by theme and sector, a weekly heatmap
 - Research: the Quality score board and one card per company, with a fair-value range
 - Stocks: every stock in four buckets, filters, and a watchlist
 - Track record: how past picks did against the average stock
 
-The first time you open it, Picks asks "Tell me how much you invest each month". Nothing is assumed.
+The first time you open it, the first screen asks "How much this month?". Nothing is assumed, and the amount stays on your computer.
 
 ## What data it uses (all free, no accounts)
 
@@ -102,6 +129,7 @@ about 1.2% to convert rand to dollars, about 0.25% on JSE ETF buys, and the Thri
 - The "Ask about this page" chat runs `claude -p` with every tool switched off, on your own Claude Code login. The numbers
   on that page are sent to Anthropic (the maker of Claude) under your Claude plan's terms. That can include your holdings
   and monthly amounts if they're on the page. Don't want that? Don't use the chat; nothing else sends your data.
+- On opening, the app asks GitHub for a newer version. Nothing about you is sent.
 - During a scan, the "counter-argument" step sends public company figures (from SEC filings, nothing about you) to
   Anthropic the same way, on your Claude plan. Without Claude Code it is skipped.
 - No analytics, no accounts, no keys.

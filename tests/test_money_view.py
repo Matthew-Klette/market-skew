@@ -17,7 +17,7 @@ def cfg(tmp_path, monkeypatch):
     monkeypatch.setattr(holdings, "save", lambda rows, p=path, _s=holdings.save: _s(rows, p))
     monkeypatch.setattr(holdings, "load", lambda p=path, _l=holdings.load: _l(p))
     monkeypatch.setattr(money_ctx.fx, "cached", lambda: {"rate": 18.0})
-    monkeypatch.setattr(money_ctx.jse, "cached", lambda: {"SYG500": {"price": 20.0}})
+    monkeypatch.setattr(money_ctx.jse, "cached", lambda: {"STX500": {"price": 20.0}})
     monkeypatch.setattr(money_ctx.goal_ctx.history, "cached", lambda: None)
     return path
 
@@ -92,3 +92,12 @@ def test_etf_meter_shows_share_against_the_rule_of_thumb():
     assert 'class="meter-fill" style="width:72.0%"' in html and html.count("meter-mark") == 2
     assert 'data-status="low"' in holdings_view.etf_block(rebalance.etf_share([{"symbol": "NVDA", "rand": 5.0, "sleeve": "stock"}]))
     assert "Add how many units" in holdings_view.etf_block(None)
+
+
+def test_a_fund_without_an_options_reading_still_has_a_price():
+    import pandas as pd
+    from market_skew import funds
+    frame = pd.DataFrame({"symbol": ["SCHD", "VOOG", "AAPL"], "close": [33.17, 72.99, 250.0]})
+    assert funds.closes(frame) == {"SCHD": 33.17, "VOOG": 72.99}
+    got = money_ctx.closes({"funds": {"QQQ": {"price": 638.94}}, "fund_closes": {"QQQ": 638.94, **funds.closes(frame)}})
+    assert got == {"QQQ": 638.94, "SCHD": 33.17, "VOOG": 72.99}

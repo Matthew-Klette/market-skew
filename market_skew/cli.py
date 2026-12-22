@@ -193,6 +193,7 @@ def cmd_funds(_args) -> int:
             except Exception as error:
                 print(f"{symbol}: no chain ({error})"[:200])
         body["funds"] = funds.compute(readings, stats, store.recent_reports(conn, body["date"]))
+        body["fund_closes"] = funds.closes(stats)
         wanted = [s for s in prediction.screen_symbols(body) if s not in (body.get("predictions") or {})]
         if wanted:
             long_close, _ = market.prices(wanted, period="2y")
@@ -281,6 +282,22 @@ def cmd_export(args) -> int:
 
 def cmd_paper(_args) -> int:
     """Send the latest Picks to the Alpaca paper account (fake money) now, without a scan."""
+    from . import cloud
+    if cloud.enabled():
+        with store.connect() as conn:
+            body = store.report(conn)
+        if not body:
+            print("No report yet. Run ./skew scan")
+            return 1
+        try:
+            from . import fx
+            out = cloud.push(body.get("swing") or [], body["date"], (fx.cached() or {}).get("rate"))
+        except cloud.CloudError as error:
+            print(error)
+            return 1
+        for line in out.get("lines") or [out.get("note") or "picks sent"]:
+            print(f"paper (cloud): {line}")
+        return 0
     if not broker.enabled():
         print("Paper trading is off. Add ALPACA_PAPER_KEY and ALPACA_PAPER_SECRET to config/local.env.")
         return 1

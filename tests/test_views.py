@@ -31,7 +31,7 @@ def test_stocks_table_has_filters_and_starred_row():
 
 def test_shell_marks_current_tab_and_carries_token():
     html = views.shell("stocks", "Stocks", "", REPORT, ["2026-11-18"], "tok", "system", {"state": "idle"})
-    assert 'href="/stocks" aria-current=page' in html and 'content="tok"' in html
+    assert 'href="/more" aria-current=true' in html and '<b>Stocks</b>' in html and 'content="tok"' in html
 
 
 def test_formatters():
@@ -49,20 +49,20 @@ def test_picks_page_splits_money_and_lights_holdings():
     report = dict(REPORT, swing=[KO], swing_record=[],
                   holdings=[dict(symbol="SCARY", name="Scary", light="hold", label="Don't add now", why="Falling.",
                                  price=10.0, ret_1m=-0.1)])
-    html = views.picks_page(report, {"tfsa": 0, "usd": 1000}, 17.5)
-    assert "R300" in html and "KO" in html and "QQQ" in html and "<b>VOOG</b>" not in html  # 30% to the pick, funds share the rest
+    html = views.picks_page(report, {"tfsa": 0, "usd": 10000}, 17.5)
+    assert "R3,000" in html and "KO" in html and "QQQ" in html and "<b>VOOG</b>" not in html  # 30% to the pick, funds share the rest
     assert "Don&#x27;t add now" in html and "Reports in 30 days" in html and "Quality score 80" in html
     assert "Sell if below" in html and "Take profit at" in html and "Give it until" in html
 
 
 def test_picks_plan_shows_both_accounts_in_rand_and_dollars_with_costs():
-    report = dict(REPORT, jse={"SYG500": {"price": 80.0, "date": "2026-11-18"}},
+    report = dict(REPORT, jse={"STX500": {"price": 80.0, "date": "2026-11-18"}},
                   swing=[KO])
     html = views.picks_page(report, {"tfsa": 3000, "usd": 5000}, 17.5)
-    assert "SYG500" in html and "R3,000" in html and "R5,000" in html
+    assert "STX500" in html and "R3,000" in html and "R5,000" in html
     assert "R1,500" in html and "$86" in html            # KO's 30% of R5,000 in rand and dollars
     assert "$" in html and "R25" in html and "Thrive" in html
-    assert 'data-amount="tfsa"' in html and 'data-amount="usd"' in html
+    assert "data-amount" not in html and 'href="/">Change the amount' in html  # one place to type it: the first screen
 
 
 def test_picks_plan_without_price_or_rate_says_so_and_escapes():
@@ -112,18 +112,13 @@ def test_one_method_no_lens_switch_and_plan_follows_picks_section():
     assert "In dollars, before costs" in html and "usdFee" not in html
 
 
-def test_first_run_asks_for_amounts_before_the_picks():
-    html = views.picks_page(dict(REPORT, swing=[]), {"tfsa": 0, "usd": 0}, None, amounts_set=False)
-    assert html.index("data-first-run") < html.index("<h2>Picks</h2>")
-
-
 def test_missing_forecaster_shows_one_muted_note():
     html = views.picks_page(dict(REPORT, forecaster_missing=True), {"tfsa": 0, "usd": 0}, None)
     assert html.count(f"isn&#x27;t installed on this {system.DEVICE}") == 1  # "Mac" or "PC"
 
 
 def test_stale_rate_and_missing_price_wording():
-    html = views.picks_page(dict(REPORT, rate_date="2026-11-10", jse={"SYG500": {"price": 80.0, "date": "2026-11-10"}}),
+    html = views.picks_page(dict(REPORT, rate_date="2026-11-10", jse={"STX500": {"price": 80.0, "date": "2026-11-10"}}),
                             {"tfsa": 100, "usd": 100}, 17.5)
     assert "last known rate" in html and "2026-11-10" in html and "as of 2026-11-10" in html
     assert "price at next scan" in views.picks_page(dict(REPORT), {"tfsa": 1, "usd": 1}, None)
@@ -136,8 +131,6 @@ def test_open_swing_trade_shows_return_after_fees_if_sold_now():
     assert "after fees if sold now" in html
 
 
-def test_picks_first_run_panel_replaces_the_plan_until_amounts_are_saved():
+def test_picks_points_to_the_first_screen_until_there_is_an_amount():
     html = views.picks_page(REPORT, {"tfsa": 0.0, "usd": 0.0}, 17.5, amounts_set=False)
-    assert "Tell me how much you invest each month" in html
-    assert 'data-first-amount="tfsa"' in html and 'data-first-amount="usd"' in html
-    assert "SYG500" not in html and "R3,000" not in html and "R5,000" not in html
+    assert 'href="/">Type this month' in html and "STX500" not in html and "<h2>Picks</h2>" in html

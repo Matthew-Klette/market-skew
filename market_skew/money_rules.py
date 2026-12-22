@@ -2,13 +2,14 @@
 
 These are "a common rule of thumb", not advice: invest about 20% of take-home, keep 3 months of expenses as an emergency
 fund, keep rent to about 35% of take-home, living costs to about 50%, and about 5% for fun. TFSA limits are the SARS
-figures (R36,000 a tax year, R500,000 for life); check with SARS before relying on them.
+figures (R46,000 a tax year from March 2026, R500,000 for life); check with SARS before relying on them.
 """
 import datetime as dt
 
 FIELDS = ("take_home", "expenses", "rent", "emergency", "tfsa_year", "tfsa_life")
 MAX_VALUE = 1e9
-TFSA_YEAR, TFSA_LIFE = 36000.0, 500000.0
+TFSA_YEAR, TFSA_LIFE = 46000.0, 500000.0
+TFSA_MONTH = int(TFSA_YEAR // 12)  # R3,833: the most whole rand a month that stays under the yearly limit
 INVEST_SHARE, EMERGENCY_MONTHS, RENT_SHARE, LIVING_SHARE, FUN_SHARE = 0.20, 3.0, 0.35, 0.50, 0.05
 
 
@@ -72,16 +73,26 @@ def rules(inputs: dict, invested: float) -> list[dict]:
     ]
 
 
+def current(saved: dict, today: dt.date | None = None) -> dict:
+    """The saved numbers as of today. "TFSA put in this tax year" was typed for one tax year, so it counts as 0 once March starts a new one."""
+    inputs = clean(saved.get("money") or {}) or {}
+    stamp = saved.get("money_tax_year")
+    if stamp and stamp != tax_year_label(today or dt.date.today()):
+        return {**inputs, "tfsa_year": 0.0}
+    return inputs
+
+
 def tfsa(inputs: dict, monthly: float, today: dt.date | None = None) -> dict:
     """TFSA room left this tax year and for life, a line about the monthly amount, and a warning when over."""
     today = today or dt.date.today()
     year, life = inputs.get("tfsa_year", 0.0), inputs.get("tfsa_life", 0.0)
     year_left, life_left = max(TFSA_YEAR - year, 0.0), max(TFSA_LIFE - life, 0.0)
     yearly = monthly * 12
-    if yearly == TFSA_YEAR:
-        line = f"At R{monthly:,.0f} a month you'll use R{TFSA_YEAR:,.0f} a year, exactly the yearly limit."
+    if TFSA_YEAR - 12 < yearly <= TFSA_YEAR:
+        line = f"At R{monthly:,.0f} a month you'll use R{yearly:,.0f} a year, the whole R{TFSA_YEAR:,.0f} limit."
     elif yearly < TFSA_YEAR:
-        line = f"At R{monthly:,.0f} a month you'll use R{yearly:,.0f} a year, leaving R{TFSA_YEAR - yearly:,.0f} of the limit unused."
+        line = (f"At R{monthly:,.0f} a month you'll use R{yearly:,.0f} a year, leaving R{TFSA_YEAR - yearly:,.0f} of the "
+                f"limit unused. R{TFSA_MONTH:,} a month uses all of it.")
     else:
         line = f"At R{monthly:,.0f} a month you'd put in R{yearly:,.0f} a year, R{yearly - TFSA_YEAR:,.0f} over the yearly limit."
     months_left = (2 - today.month) % 12 + 1  # this month through February

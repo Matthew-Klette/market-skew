@@ -54,6 +54,14 @@ def find() -> str:
     raise NotFound(MESSAGE)
 
 
+def available() -> bool:
+    try:
+        find()
+    except NotFound:
+        return False
+    return True
+
+
 def subprocess_env() -> dict:
     """The child's whole environment: no API key (so it can only use the Claude plan), but a PATH where claude and node are found."""
     import getpass

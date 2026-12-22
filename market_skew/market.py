@@ -19,6 +19,7 @@ PLAIN_TICKER = re.compile(r"^[A-Z]{1,5}([./][A-Z])?$")
 MIN_MARKET_CAP = 300e6
 TARGET_DAYS, MIN_DAYS = 30, 14
 PRICE_BATCH = 250
+SCREENER_TIMEOUT_SECONDS = 20  # it answers in 2 s or not at all
 RETRIES = 3
 PRICE_THREADS = 10  # yfinance's default is one per CPU core: 10 on the Mac it was measured on, 4 on a small PC (4 min, not 75 s)
 PRICE_TIMEOUT_SECONDS = 60  # per batch download; yfinance's own default is 10, too short for 250 names
@@ -45,10 +46,16 @@ class Throttled(Exception):
     """Yahoo answers a throttled options request with an empty expiry list instead of an error."""
 
 
-def listings() -> pd.DataFrame:
+def listings(log=print) -> pd.DataFrame:
+    """The stocks to look at: Nasdaq's screener, or the last list that worked when it does not answer (listing.load)."""
+    from . import listing
+    return listing.load(_screener, log=log)
+
+
+def _screener() -> pd.DataFrame:
     """US-listed common stocks from Nasdaq's public screener: symbol, rough 1-day dollar volume, market cap."""
     request = urllib.request.Request(SCREENER_URL, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with urllib.request.urlopen(request, timeout=SCREENER_TIMEOUT_SECONDS) as response:
         rows = json.load(response)["data"]["rows"]
     frame = pd.DataFrame(rows)
     frame = frame[frame["symbol"].str.match(PLAIN_TICKER)].copy()

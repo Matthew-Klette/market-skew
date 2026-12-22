@@ -29,7 +29,7 @@ KEY_ENV, SECRET_ENV, SHARE_ENV, BUDGET_ENV = "ALPACA_PAPER_KEY", "ALPACA_PAPER_S
 BUDGET_ZAR = 7000.0
 PICK_SHARE = 0.20   # each pick gets 20% of the fund: at most 5 at once
 LIMIT_ABOVE = 0.01  # pay at most 1% above the scan's close
-MIN_ORDER = 1.0     # Alpaca's smallest fractional order, in dollars
+MIN_ORDER = 1.0     # Alpaca's smallest fractional order, in dollars; a buy also needs at least half a slice
 HOLD_DAYS = 28
 PREFIX = "skew"
 TIMEOUT = 20
@@ -101,6 +101,9 @@ class Client:
             raise BrokerError("That is not a paper account. Market Skew only trades on paper.")
         return acct
 
+    def clock(self) -> dict:
+        return self.call("GET", "/v2/clock")
+
     def positions(self) -> list[dict]:
         return self.call("GET", "/v2/positions")
 
@@ -142,6 +145,12 @@ def client_id(date: str, symbol: str, kind: str = "buy") -> str:
 
 # --- pure rules (no network) --------------------------------------------------------------------------------------
 
+def session_for(clock: dict) -> str:
+    """The New York session an order sent now trades in: today's while the market is open, else the next one.
+    Alpaca's clock gives New York times, so the first 10 characters are New York dates (holidays included)."""
+    return str(clock["timestamp"] if clock.get("is_open") else clock["next_open"])[:10]
+
+
 def fund(budget_usd: float, start_equity: float, equity: float, invested: float, waiting: float, cash: float) -> dict:
     """The fund inside the big paper account: the budget plus whatever the account gained or lost since the start
     (only this fund trades there). Spendable = that, less what is invested or waiting to be bought, never more than the
@@ -161,7 +170,7 @@ def plan(picks: list[dict], held: set[str], waiting: set[str], value: float, spe
         limit = _cents(t["entry"] * (1 + LIMIT_ABOVE))
         dollars = min(value * share, left)
         qty = math.floor(dollars / limit * 10_000) / 10_000 if limit > 0 else 0
-        if qty * limit < MIN_ORDER:
+        if qty * limit < max(MIN_ORDER, value * share / 2):  # a crumb would take a pick's place for a few dollars
             out.append({"symbol": sym, "skip": f"the fund has ${left:,.2f} left, not enough for a slice"})
             continue
         if not t["stop"] < limit < t["target"]:
@@ -302,6 +311,29 @@ def _clear_orders(api: Client, symbol: str, say, wait: float = 6.0, sleep=time.s
     return False
 
 
+def _arm_stop(conn, api: Client, t: dict, pos: dict, armed: str, tries: int = 5) -> str | None:
+    """Sends the stop for the next session. Alpaca keeps every client id forever, so an id already used (an earlier
+    update's stop, since cancelled or expired) is retried as -2, -3...; one still live is kept. Returns an error or None."""
+    for n in range(1, tries + 1):
+        cid = armed if n == 1 else f"{armed}-{n}"
+        try:
+            stop = api.submit({"symbol": t["symbol"], "qty": str(pos["qty"]), "side": "sell", "type": "stop",
+                               "stop_price": f"{t['stop']:.2f}", "time_in_force": "day", "client_order_id": cid})
+            _set(conn, t["client_id"], stop_id=stop.get("id"))
+            return None
+        except BrokerError as error:
+            if "unique" not in str(error).lower():
+                return str(error)
+        try:
+            old = api.by_client_id(cid)
+        except BrokerError as error:
+            return f"{cid} is taken and could not be looked up: {error}"
+        if old.get("status") not in DONE:
+            _set(conn, t["client_id"], stop_id=old.get("id"))
+            return None
+    return f"{armed} and {tries - 1} retries are all taken"
+
+
 def _start(conn, api: Client, acct: dict, rate: float | None, today: str, say) -> dict:
     row = start(conn)
     if row:
@@ -336,6 +368,10 @@ def sync(conn, picks: list[dict], date: str, api: Client | None = None, today: s
 
     acct = api.account()
     first = _start(conn, api, acct, rate, today, say)
+    try:  # stops are named after the session they guard, not the date here: two updates on one SA date can guard two sessions
+        session = session_for(api.clock())
+    except (BrokerError, KeyError, TypeError):
+        session = today
     plans = {t["symbol"]: t for t in picks}
     _refresh(conn, api, plans, say)
 
@@ -350,10 +386,10 @@ def sync(conn, picks: list[dict], date: str, api: Client | None = None, today: s
             continue
         price = float(pos.get("current_price") or 0) or None
         why = exit_reason(t, price, today)
-        armed = client_id(today, t["symbol"], "stop")
+        armed = client_id(session, t["symbol"], "stop")
         if not why:
-            try:  # a second update on the same day keeps tonight's stop instead of cancelling and re-sending it
-                if any(o.get("client_order_id") == armed for o in api.open_for(t["symbol"])):
+            try:  # a second update for the same session keeps its stop instead of cancelling and re-sending it
+                if any(str(o.get("client_order_id", "")).startswith(armed) for o in api.open_for(t["symbol"])):
                     holding.append(t["symbol"])
                     continue
             except BrokerError:
@@ -369,14 +405,9 @@ def sync(conn, picks: list[dict], date: str, api: Client | None = None, today: s
             _set(conn, t["client_id"], state="selling", exit_id=o.get("id"), note=why)
             say(f"sell {t['symbol']} at the next open: {why}" + (f" (${price:,.2f})" if price else ""))
             continue
-        try:
-            stop = api.submit({"symbol": t["symbol"], "qty": str(pos["qty"]), "side": "sell", "type": "stop",
-                               "stop_price": f"{t['stop']:.2f}", "time_in_force": "day",
-                               "client_order_id": armed})
-            _set(conn, t["client_id"], stop_id=stop.get("id"))
-        except BrokerError as error:
-            if "unique" not in str(error).lower():
-                say(f"{t['symbol']}: no stop order for tomorrow ({error}); tonight's check still sells it below ${t['stop']:,.2f}")
+        error = _arm_stop(conn, api, t, pos, armed)
+        if error:
+            say(f"{t['symbol']}: no stop order for the next session ({error}); the next update still sells it below ${t['stop']:,.2f}")
         holding.append(t["symbol"])
     if holding:
         say("hold " + ", ".join(sorted(holding)) + " (stop orders queued for the next session)")
@@ -414,7 +445,22 @@ def sync(conn, picks: list[dict], date: str, api: Client | None = None, today: s
 
 
 def safe_sync(conn, body: dict, date: str, log=print) -> None:
-    """The scan's step: never fails the scan, does nothing without keys."""
+    """The scan's step: never fails the scan, does nothing without keys. With the cloud fund set up, the Picks are sent
+    there and this Mac never trades (two traders on one account would fight over the stops)."""
+    from . import cloud
+    if cloud.enabled():
+        try:
+            from . import fx
+            out = cloud.push(body.get("swing") or [], date, (fx.cached() or {}).get("rate"))
+        except Exception as error:  # the next auto-update tries again: synced_for stays behind
+            log(f"paper (cloud) step skipped: {error}"[:300])
+            return
+        _ready(conn)
+        conn.execute("INSERT OR REPLACE INTO broker_synced VALUES (1, ?)", (date,))
+        conn.commit()
+        for line in out.get("lines") or [out.get("note") or "picks sent"]:
+            log(f"paper (cloud): {line}")
+        return
     if not enabled():
         return
     try:

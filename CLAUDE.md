@@ -26,7 +26,8 @@ prints `winget install --id=astral-sh.uv -e` for the user to run. The app lands 
 
 ## Updating
 
-`git pull` then `./install.sh` again. It rebuilds the app and leaves `config/` and `data/` alone.
+The app updates itself from `main` when it opens (`market_skew/updater.py`), so every push to `main` reaches everyone who
+installed it. Run the tests before pushing. By hand: `git pull` then `./install.sh`; `config/` and `data/` are left alone.
 
 ## Working on the code
 

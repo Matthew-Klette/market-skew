@@ -84,7 +84,7 @@ ETF_NOTES = {"low": "Below the rule of thumb: more in single stocks than the rul
 
 
 def etf_block(share: dict | None) -> str:
-    """Share of holdings value in ETFs (VOO, SYG500, SCHD, QQQ, STXNDQ, VOOG; single stocks do not count) against the 70 to 75% rule."""
+    """Share of holdings value in ETFs (VOO, STX500, SCHD, QQQ, STXNDQ, VOOG; single stocks do not count) against the 70 to 75% rule."""
     low, high = rebalance.ETF_RULE_LOW, rebalance.ETF_RULE_HIGH
     rule = f"A common rule of thumb is {low * 100:.0f} to {high * 100:.0f}% of what you hold in ETFs, the rest in single stocks."
     if not share:
@@ -100,5 +100,5 @@ def etf_block(share: dict | None) -> str:
             f'<p class="hint">Counted as ETFs: {e(", ".join(rebalance.ETFS))}. Everything else counts as a single stock. Not advice.</p></section>')
 
 
-def page(ctx: dict) -> str:
-    return editor(ctx["holdings"], ctx["values"]) + etf_block(rebalance.etf_share(ctx["values"])) + drift_block(ctx)
+def balance(ctx: dict) -> str:
+    return etf_block(rebalance.etf_share(ctx["values"])) + drift_block(ctx)

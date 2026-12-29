@@ -13,7 +13,7 @@ from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .. import allocation, atomic, bought, breaking, buynow, funds, fx, holdings, jse, money_rules, monthly, prediction, scan, store, system
+from .. import allocation, atomic, bought, breaking, buynow, funds, fx, holdings, jse, money_rules, monthly, prediction, scan, store, system, updater
 from ..backtest import summary
 from ..picks import holdings_check, without
 from . import home_view, money_ctx, money_view, paper_view, plan_view, research_view, routes, views
@@ -33,6 +33,10 @@ WATCH_LOCK = threading.Lock()
 PREFS_LOCK = threading.Lock()
 MAX_BODY = 32 * 1024
 TOKEN = secrets.token_urlsafe(24)
+UPDATE_LOCK = threading.Lock()
+UPDATE_EVERY = 3600  # seconds between looks at GitHub
+_update_seen: dict = {}
+_running: list = []  # the server in this process, so a restart can come back on the same port
 VIEW_PATHS = {"/": "home", "/picks": "picks", "/more": "more", "/money": "money", "/market": "overview", "/research": "research", "/stocks": "stocks", "/backtest": "backtest", "/how": "how", "/paper": "paper"}
 CARD = re.compile(r"/research/([^/]+)")
 
@@ -410,7 +414,39 @@ def _scan_if_stale() -> None:
 def make_server(port: int = 8765) -> tuple[ThreadingHTTPServer, str]:
     """The dashboard server on 127.0.0.1 (port 0 picks a free one) and its address."""
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    _running[:] = [httpd]
     return httpd, f"http://127.0.0.1:{httpd.server_address[1]}/"
+
+
+def update_state() -> dict:
+    """The version waiting on GitHub (looked up at most once an hour) and, once after a restart, how the update went."""
+    updater.page_works()
+    with UPDATE_LOCK:
+        if not _update_seen or time.monotonic() - _update_seen["at"] > UPDATE_EVERY:
+            _update_seen.update(version=updater.available(), at=time.monotonic())
+        said = os.environ.pop(updater.RESULT, "")
+        return {"version": _update_seen["version"], "last": "" if not said else "done" if said.startswith(("updated to", "up to date")) else "failed"}
+
+
+def restart_command(argv: list[str], port: int) -> list[str]:
+    """The command this process was started with, on the port the open window already uses."""
+    kept = [x for i, x in enumerate(argv) if x != "--port" and (i == 0 or argv[i - 1] != "--port")]
+    return [sys.executable, *kept[1:], "--port", str(port)]
+
+
+def restart() -> None:
+    """Mac: become a fresh copy of this process. The process id stays the same, so the window keeps its server."""
+    port = _running[0].server_address[1]
+    stop_scan()
+    os.execv(sys.executable, restart_command(sys.orig_argv, port))
+
+
+def begin_update() -> dict:
+    updater.request()
+    timer = threading.Timer(0.5, restart)  # after this answer has reached the page
+    timer.daemon = True
+    timer.start()
+    return {"restarting": True}
 
 
 def serve(port: int = 8765, exit_with_parent: bool = False) -> None:

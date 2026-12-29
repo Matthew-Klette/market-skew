@@ -122,7 +122,15 @@ def _ask(data, app):
         return 200, {"error": str(error)}
 
 
-ROUTES = {"/accept": _accept, "/run": _run, "/watch": _watch, "/exclude": _exclude, "/include": _include,"/theme": _theme, "/settings": _settings, "/split": _split, "/bought": _bought,
+def _update_check(data, app):
+    return 200, app.update_state()
+
+
+def _update(data, app):
+    return 200, app.begin_update()
+
+
+ROUTES = {"/update/check": _update_check, "/update": _update, "/accept": _accept, "/run": _run, "/watch": _watch, "/exclude": _exclude, "/include": _include,"/theme": _theme, "/settings": _settings, "/split": _split, "/bought": _bought,
           "/ask": _ask}
 
 

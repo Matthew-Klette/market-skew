@@ -48,8 +48,8 @@ downloads). Flags: `--yes`, `--skip-tests`, `--app-dir DIR`, `--no-dock`, `--no-
 
 ## Updates
 
-Updates install themselves: each time the app opens it gets the latest version of this repo (a few seconds). If the new
-version doesn't start, the previous one is put back. Without internet it opens as it is. Your own files (holdings,
+When a new version is out, a bar at the top of the app says so. Click **Update** and the app installs it and restarts by
+itself. If the new version doesn't start, the previous one is put back. Without internet it opens as it is. Your own files (holdings,
 watchlist, settings, saved scans) are not touched. What happened is written to `data/logs/update.log`. This needs a copy
 made with `git clone`; a downloaded ZIP doesn't update itself.
 
@@ -73,7 +73,7 @@ PowerShell or Terminal and run these one at a time:
 `install.cmd` asks the same two questions as the Mac installer, then adds Market Skew to the Start menu and the desktop.
 It opens in its own window (Microsoft Edge in app mode with a separate profile, so it shares nothing with your browser).
 Closing the window stops the dashboard and any scan, as quitting does on a Mac. Flags: `-Yes`, `-SkipTests`,
-`-NoShortcuts`, `-NoPredictor`. It updates itself the same way when it opens. To remove it: delete the folder, the two
+`-NoShortcuts`, `-NoPredictor`. It updates the same way. To remove it: delete the folder, the two
 "Market Skew" shortcuts and `%LOCALAPPDATA%\MarketSkew`.
 
 ## What you will see

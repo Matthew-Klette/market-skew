@@ -125,7 +125,7 @@ ALL_POSTS = sorted(set(routes.ROUTES) | set(routes.money_ctx.POSTS))
 
 def test_every_post_endpoint_is_routed():
     assert ALL_POSTS == ["/accept", "/ask", "/bought", "/exclude", "/goal", "/holdings", "/include", "/milestones", "/money", "/run",
-                         "/settings", "/split", "/targets", "/theme", "/watch"]
+                         "/settings", "/split", "/targets", "/theme", "/update", "/update/check", "/watch"]
 
 
 @pytest.mark.parametrize("path", ALL_POSTS)

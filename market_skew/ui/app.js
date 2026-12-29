@@ -332,3 +332,46 @@
   chat.querySelectorAll("[data-suggest]").forEach((b) => b.addEventListener("click", () => ask(b.textContent)));
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !chat.hidden) open(false); });
 })();
+
+// The update bar: says when a new version is out; one click installs it, restarts the app and reloads the page.
+(() => {
+  const bar = document.querySelector("[data-update]");
+  const text = bar.querySelector("[data-update-text]"), now = bar.querySelector("[data-update-now]"), later = bar.querySelector("[data-update-later]");
+  const token = document.querySelector('meta[name="skew-token"]').content;
+  const post = (path) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Skew-Token": token }, body: "{}" }).then((r) => r.json());
+  const show = (message, buttons) => { text.textContent = message; now.hidden = later.hidden = !buttons; bar.hidden = false; };
+  let version = "", updating = false;
+
+  const check = async () => {
+    if (updating) return;
+    const r = await post("/update/check").catch(() => null);
+    if (!r || updating) return;
+    version = r.version || "";
+    if (r.last === "failed") show("The update didn't install. Your current version still works.", Boolean(version));
+    else if (r.last === "done") { show("Market Skew is up to date.", false); setTimeout(() => { if (!updating && now.hidden) bar.hidden = true; }, 6000); }
+    else if (version && sessionStorage.getItem("update-later") !== version) show("A new version of Market Skew is ready.", true);
+  };
+
+  // The restarted app hands out a new token, which is how the page knows the new version is answering.
+  const back = async () => {
+    const page = await fetch("/", { cache: "no-store" }).then((r) => r.text()).catch(() => "");
+    const found = page.match(/name="skew-token" content="([^"]+)"/);
+    return Boolean(found) && found[1] !== token;
+  };
+
+  now.addEventListener("click", async () => {
+    updating = true;
+    show("Updating. The app restarts by itself, usually in under a minute.", false);
+    const r = await post("/update").catch(() => null);
+    if (!r || !r.restarting) { updating = false; return show("The update couldn't start. Try again.", true); }
+    const started = Date.now();
+    while (!(await back())) {
+      if (Date.now() - started > 600000) return show("This is taking too long. Close Market Skew and open it again to finish.", false);
+      await new Promise((done) => setTimeout(done, 1000));
+    }
+    location.reload();
+  });
+  later.addEventListener("click", () => { sessionStorage.setItem("update-later", version); bar.hidden = true; });
+  check();
+  setInterval(check, 3600000);
+})();

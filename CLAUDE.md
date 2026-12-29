@@ -26,8 +26,8 @@ prints `winget install --id=astral-sh.uv -e` for the user to run. The app lands 
 
 ## Updating
 
-The app updates itself from `main` when it opens (`market_skew/updater.py`), so every push to `main` reaches everyone who
-installed it. Run the tests before pushing. By hand: `git pull` then `./install.sh`; `config/` and `data/` are left alone.
+When `main` is ahead, the app shows a bar with an Update button. Clicking it restarts the app, and the launcher (`skew`)
+installs the new version first (`market_skew/updater.py`). So every push to `main` is offered to everyone who installed it. Run the tests before pushing. By hand: `git pull` then `./install.sh`; `config/` and `data/` are left alone.
 
 ## Working on the code
 

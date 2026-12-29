@@ -121,6 +121,22 @@ def test_window_waits_while_edge_still_holds_its_profile(tmp_path, monkeypatch):
     assert len(calls) == 1 and slept == [2, 2]
 
 
+def test_after_an_update_the_open_window_is_kept_and_no_second_one_opens(tmp_path, monkeypatch):
+    calls, states = [], iter([True, False])
+    monkeypatch.setattr(winapp.subprocess, "run", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(winapp, "window_open", lambda profile: next(states))
+    winapp.wait_for_window("msedge.exe", "http://127.0.0.1:1/", tmp_path, sleep=lambda s: None, open_new=False)
+    assert calls == []
+
+
+def test_a_copy_restarted_by_an_update_may_take_over_the_lock(tmp_path, monkeypatch):
+    monkeypatch.setattr(winapp, "LOCK", tmp_path / "app.lock")
+    winapp.LOCK.write_text(str(os.getpid()))
+    assert winapp.already_open() and not winapp.take_lock()
+    monkeypatch.setenv(winapp.RESUME, "5123")
+    assert not winapp.already_open() and winapp.take_lock()
+
+
 def test_a_free_profile_lock_means_the_window_is_closed(tmp_path):
     assert not winapp.window_open(tmp_path)
     (tmp_path / "lockfile").write_text("")

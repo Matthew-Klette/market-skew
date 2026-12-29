@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LOCK = ROOT / "data" / "app.lock"
 LOG = ROOT / "data" / "logs" / "app.log"
 TITLE = "Market Skew"
+RESUME = "MARKET_SKEW_RESUME_PORT"  # set when an update restarted the app and its window is still open on this port
 
 
 def window_profile() -> Path:
@@ -65,14 +66,23 @@ def window_open(profile: Path) -> bool:
         return False
 
 
-def wait_for_window(browser: str, url: str, profile: Path, sleep=None) -> None:
+def wait_for_window(browser: str, url: str, profile: Path, sleep=None, open_new: bool = True) -> None:
     """Open the window and return once it is closed. If Edge hands the window to a copy of itself that is already running
     on this profile, the launched process exits at once, so the profile lock is what says the window is still open."""
     import time
     sleep = sleep or time.sleep
-    subprocess.run(window_command(browser, url, profile))
+    if open_new:
+        subprocess.run(window_command(browser, url, profile))
     while window_open(profile):
         sleep(2)
+
+
+def already_open() -> bool:
+    """Another copy holds the lock. A copy restarted by an update is the new holder itself, so for that one the answer is no."""
+    try:
+        return RESUME not in os.environ and system.pid_alive(int(LOCK.read_text().strip() or "0"))
+    except (OSError, ValueError):
+        return False
 
 
 def take_lock() -> bool:
@@ -81,11 +91,7 @@ def take_lock() -> bool:
     try:
         fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
-        try:
-            alive = system.pid_alive(int(LOCK.read_text().strip() or "0"))
-        except (OSError, ValueError):
-            alive = False
-        if alive:
+        if already_open():
             return False
         LOCK.unlink(missing_ok=True)  # left over from a window that crashed
         return take_lock()
@@ -125,6 +131,16 @@ def _send_output_to_log() -> None:
     sys.stderr = sys.stderr or stream
 
 
+def restart(server, httpd) -> None:
+    """Start a fresh copy that takes over the open window, then end this one, so no package files are in use during the update."""
+    server.stop_scan()
+    port = httpd.server_address[1]
+    httpd.server_close()
+    child = subprocess.Popen([sys.executable, *sys.orig_argv[1:]], cwd=ROOT, env={**os.environ, RESUME: str(port)}, **system.hidden_window())
+    LOCK.write_text(str(child.pid))  # handed over, so opening the app again during the install can't start a second copy
+    os._exit(0)
+
+
 def run() -> int:
     if not system.IS_WINDOWS:
         print("`skew app` is the Windows window. On a Mac, open Market Skew.app (./install.sh builds it).")
@@ -140,7 +156,9 @@ def run() -> int:
         raise
     httpd = None
     try:
-        httpd, url = server.make_server(0)
+        resumed = int(os.environ.pop(RESUME, "0"))
+        httpd, url = server.make_server(resumed)
+        server.restart = lambda: restart(server, httpd)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         try:
             server._scan_if_stale()
@@ -150,7 +168,7 @@ def run() -> int:
         if browser:
             profile = window_profile()
             profile.mkdir(parents=True, exist_ok=True)
-            wait_for_window(browser, url, profile)
+            wait_for_window(browser, url, profile, open_new=not resumed)
         else:
             _fallback_window(url)
     finally:

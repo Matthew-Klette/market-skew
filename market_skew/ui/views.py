@@ -14,6 +14,10 @@ DATED = ("picks", "overview", "research", "stocks")  # pages that show one day's
 BUCKETS = ["Contrarian Bid", "Chase", "Hedged Rally", "Fear"]
 
 
+UPDATE_BAR = """<div class="update-bar" data-update role="status" hidden><span data-update-text></span>
+<button type="button" data-update-now>Update</button><button type="button" class="quiet" data-update-later>Later</button></div>"""
+
+
 def shell(view: str, title: str, body: str, report: dict | None, dates: list[str], token: str, theme: str,
           status: dict) -> str:
     section = view if view in MAIN else "more"
@@ -28,6 +32,7 @@ def shell(view: str, title: str, body: str, report: dict | None, dates: list[str
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="skew-token" content="{e(token)}">
 <title>{e(title)} · Market Skew</title><link rel="icon" href="/favicon.ico"><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head>
 <body data-view="{e(view)}" data-date="{e(report['date'] if report else '')}">
+{UPDATE_BAR}
 <header class="top">
   <div class="brand">Market Skew</div>
   <nav class="tabs" aria-label="Pages">{tabs}</nav>

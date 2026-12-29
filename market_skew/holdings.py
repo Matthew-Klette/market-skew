@@ -42,10 +42,21 @@ def load(path: Path = HOLDINGS) -> list[dict]:
     for item in raw if isinstance(raw, list) else []:
         symbol = str(item.get("symbol", "")).upper() if isinstance(item, dict) else ""
         if TICKER.fullmatch(symbol):
-            extra = {key: n for key, high, pos in (("units", MAX_UNITS, False), ("avg_price", MAX_PRICE, True), ("last_buy", MAX_PRICE, True))
+            extra = {key: n for key, high, pos in (("units", MAX_UNITS, False), ("avg_price", MAX_PRICE, True), ("last_buy", MAX_PRICE, True),
+                                                       ("stop", MAX_PRICE, True), ("target", MAX_PRICE, True))
                      if isinstance(item.get(key), (int, float)) and (n := _num(item[key], high, pos)) is not None}
-            out.append({"symbol": symbol, "account": "tfsa" if item.get("account") == "tfsa" else "usd",
-                        "new_money": item.get("new_money") is not False, **extra})
+            row = {"symbol": symbol, "account": "tfsa" if item.get("account") == "tfsa" else "usd",
+                   "new_money": item.get("new_money") is not False, **extra}
+            kind = item.get("kind")
+            if kind in ("core", "swing"):
+                row["kind"] = kind
+            cat = str(item.get("category", "")).strip()
+            if cat:
+                row["category"] = cat
+            until = str(item.get("until", "")).strip()
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", until):
+                row["until"] = until
+            out.append(row)
     return out
 
 
@@ -69,8 +80,18 @@ def validate(rows) -> list[dict]:
         if item.get("account") not in ("usd", "tfsa"):
             raise ValueError(f"Row {i}: pick USD or TFSA.")
         row = {"symbol": symbol, "account": item["account"], "new_money": item.get("new_money") is not False}
+        kind = item.get("kind")
+        if kind in ("core", "swing"):
+            row["kind"] = kind
+        cat = str(item.get("category", "")).strip()
+        if cat and len(cat) <= 30:
+            row["category"] = cat
+        until = str(item.get("until", "")).strip()
+        if until and re.fullmatch(r"\d{4}-\d{2}-\d{2}", until):
+            row["until"] = until
         for key, label, high, pos in (("units", "units", MAX_UNITS, False), ("avg_price", "average buy price", MAX_PRICE, False),
-                                      ("last_buy", "last buy price", MAX_PRICE, False)):
+                                      ("last_buy", "last buy price", MAX_PRICE, False), ("stop", "stop price", MAX_PRICE, False),
+                                      ("target", "target price", MAX_PRICE, False)):
             raw = item.get(key)
             if raw is None or (isinstance(raw, str) and not raw.strip()):
                 continue

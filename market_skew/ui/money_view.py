@@ -2,16 +2,12 @@
 Every number comes from the saved inputs and cached prices; nothing is fetched here."""
 from .. import money_rules, system
 from . import goal_view, holdings_view, risk_view
-from .fmt import e, fold
+from .fmt import e, fold, rand
 
 LABELS = {"take_home": "Monthly take-home", "expenses": "Monthly expenses", "rent": "Monthly rent",
           "emergency": "Emergency fund balance", "tfsa_year": "TFSA put in this tax year (Mar to Feb)",
           "tfsa_life": "TFSA put in, lifetime"}
 NOTES = {"ok": "On track", "low": "Below the rule of thumb", "high": "Above the rule of thumb", "unknown": "Add your numbers"}
-
-
-def rand(value: float) -> str:
-    return f"R{value:,.0f}"
 
 
 def _field(key: str, value) -> str:
@@ -76,8 +72,9 @@ def page(ctx: dict) -> str:
     rows = money_rules.rules(ctx["inputs"], ctx["invested"])
     room = money_rules.tfsa(ctx["inputs"], ctx["tfsa_monthly"], ctx["today"])
     count = len(ctx["holdings"])
+    display = holdings_view.panels(ctx["holdings"], ctx["values"], ctx.get("sectors"))
     return _headline(ctx, room) + '<div class="folds">' + "".join((
-        fold("holdings", "What I own", f"{count} holding{'' if count == 1 else 's'}", holdings_view.editor(ctx["holdings"], ctx["values"])),
+        fold("holdings", "What I own", f"{count} holding{'' if count == 1 else 's'}", display + holdings_view.editor(ctx["holdings"], ctx["values"])),
         fold("balance", "Balance", "Your mix against your targets", holdings_view.balance(ctx)),
         fold("tfsa", "TFSA", f"{rand(room['room'])} of room left", tfsa_block(room)),
         fold("budget", "My numbers", "Take-home, expenses, emergency fund, TFSA so far", rules_block(ctx["inputs"], rows, ctx["invested"])),

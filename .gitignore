@@ -8,6 +8,7 @@ config/prefs.json*
 config/holdings.json
 config/watchlist.txt
 config/excluded.txt
+config/radar.json
 config/local.env
 *.tmp
 .DS_Store

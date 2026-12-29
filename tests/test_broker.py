@@ -26,10 +26,15 @@ def test_plan_skips_held_and_waiting_and_runs_out_of_money():
     assert "skip" in broker.plan([{**PICK, "stop": 250.0}], set(), set(), 400, 400, "d")[0]
 
 
-def test_fund_is_the_budget_plus_its_own_gains_capped_by_cash():
-    f = broker.fund(budget_usd=400, start_equity=100_000, equity=100_020, invested=150, waiting=50, cash=99_000)
-    assert f == {"value": 420, "spendable": 220}
-    assert broker.fund(400, 100_000, 100_000, 0, 0, cash=10)["spendable"] == 10
+def test_fund_is_the_budget_plus_its_own_trade_gains():
+    rows = [
+        {"state": "closed", "symbol": "X", "qty": 2, "buy_price": 100, "exit_price": 110},
+        {"state": "filled", "symbol": "Y", "qty": 1, "buy_price": 150, "exit_price": None},
+    ]
+    positions = {"Y": {"market_value": 155}}
+    f = broker.fund(budget_usd=400, rows=rows, positions=positions, waiting=50, cash=99_000)
+    assert f["value"] == 400 + 20 + 5
+    assert f["spendable"] == 400 + 20 + 5 - 150 - 5 - 50
 
 
 def test_exit_reason():

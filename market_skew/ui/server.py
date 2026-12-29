@@ -13,10 +13,11 @@ from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .. import allocation, atomic, bought, breaking, buynow, funds, fx, holdings, jse, money_rules, monthly, prediction, scan, store, system, updater
+from .. import allocation, atomic, bought, breaking, buynow, funds, fx, holdings, jse, money_rules, monthly, prediction, radar, scan, store, system, updater
 from ..backtest import summary
 from ..picks import holdings_check, without
-from . import home_view, money_ctx, money_view, paper_view, plan_view, research_view, routes, views
+from .fmt import DOLLAR_RATE
+from . import home_view, money_ctx, money_view, plan_view, radar_view, research_view, routes, views
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -37,7 +38,7 @@ UPDATE_LOCK = threading.Lock()
 UPDATE_EVERY = 3600  # seconds between looks at GitHub
 _update_seen: dict = {}
 _running: list = []  # the server in this process, so a restart can come back on the same port
-VIEW_PATHS = {"/": "home", "/picks": "picks", "/more": "more", "/money": "money", "/market": "overview", "/research": "research", "/stocks": "stocks", "/backtest": "backtest", "/how": "how", "/paper": "paper"}
+VIEW_PATHS = {"/": "home", "/picks": "picks", "/more": "more", "/money": "money", "/market": "overview", "/research": "research", "/stocks": "stocks", "/backtest": "backtest", "/how": "how"}
 CARD = re.compile(r"/research/([^/]+)")
 
 
@@ -112,11 +113,13 @@ def month_total(saved: dict | None = None) -> tuple[float | None, bool]:
 
 
 def split_options(saved: dict) -> dict:
-    """The two choices under the amount: include single stocks (on unless switched off) and a monthly TFSA maximum."""
+    """The choices under the amount: include single stocks, a monthly TFSA maximum, and the investment strategy."""
     chosen = saved.get("invest") if isinstance(saved.get("invest"), dict) else {}
     most = chosen.get("tfsa_max")
+    strat = chosen.get("strategy")
     return {"stocks": chosen.get("stocks") is not False,
-            "tfsa_max": float(most) if isinstance(most, (int, float)) and not isinstance(most, bool) and most >= 0 else None}
+            "tfsa_max": float(most) if isinstance(most, (int, float)) and not isinstance(most, bool) and most >= 0 else None,
+            "strategy": strat if strat in allocation.STRATEGIES else allocation.DEFAULT_STRATEGY}
 
 
 def month_split(amount: float, report: dict | None, saved: dict, **options) -> dict:
@@ -134,7 +137,7 @@ def month_plan(amount: float, report: dict | None, saved: dict, **options) -> di
     plan = bought.read(saved, month_key())
     signals, picks, rate = report.get("funds") or {}, report.get("swing") or [], (fx.cached() or {}).get("rate")
     resplit = partial(allocation.allocate_whole, fund_signals=signals, candidates=[], rate=rate,
-                      tilt=money_ctx.plan_lean(report, saved).get("drift_tilt"))
+                      tilt=money_ctx.plan_lean(report, saved).get("drift_tilt"), strategy=chosen.get("strategy"))
     r = bought.apply(plan, fresh, chosen, resplit)
     return {**r, "lines": bought.priced(r["lines"], signals, picks, rate)} if plan else r
 
@@ -241,8 +244,9 @@ def _picks(report: dict) -> str:
              "forecaster_missing": not prediction.available() and not report.get("predictions")}
     total, _ = month_total()
     shown["plan_stocks"] = split_options(prefs())["stocks"]
-    if bought.read(prefs(), month_key()):
-        shown["plan_lines"] = [x for x in month_plan(total or 0.0, report, prefs())["lines"] if x["account"] == "usd"]
+    # Always the first screen's own lines, so the two pages can never disagree about the same money.
+    shown["plan_lines"] = [x for x in month_plan(total or 0.0, report, prefs())["lines"] if x["account"] == "usd"]
+    shown["strategy"] = split_options(prefs())["strategy"]
     return views.picks_page(shown, month_amounts(), (rate or {}).get("rate"), bool(total))
 
 
@@ -254,7 +258,8 @@ def _home(report: dict | None) -> str:
     money = money_rules.current(saved)
     picks = (report or {}).get("swing") or []
     return home_view.page(r, carried, options["stocks"], options["tfsa_max"], int(money_rules.tfsa(money, 0.0)["room"]), money.get("tfsa_year", 0.0),
-                          (report or {}).get("date"), home_view.stock_note(r, picks, options["stocks"]) if r else "", (report or {}).get("buy_now"))
+                          (report or {}).get("date"), home_view.stock_note(r, picks, options["stocks"]) if r else "", (report or {}).get("buy_now"),
+                          options.get("strategy", allocation.DEFAULT_STRATEGY))
 
 
 def sentinel_chip(row: dict) -> dict:
@@ -278,14 +283,29 @@ def on_screen(report: dict) -> dict:
     return {**report, "swing": without(report["swing"], skip), "swing_hidden": hidden}
 
 
+def dollar_rate() -> float | None:
+    return (fx.cached() or {}).get("rate")
+
+
+def use_currency(chosen) -> None:
+    """Dollars for this request when chosen and a rate is saved, else rand. Everything stays saved in rand."""
+    DOLLAR_RATE.set(dollar_rate() if chosen == "usd" else None)
+
+
+def _not_found() -> str:
+    """The app window has no address bar or back button, so a dead page still carries the menu."""
+    return views.shell("missing", "Page not found", views.not_found(), None, [], TOKEN, prefs().get("theme", "system"), scan.read_status())
+
+
 def render(path: str, query: dict) -> tuple[int, str]:
+    use_currency(prefs().get("currency"))
     card = CARD.fullmatch(path)
     symbol = card.group(1).upper() if card else None
     if card and not TICKER.fullmatch(symbol):
-        return 404, "Not found"
+        return 404, _not_found()
     view = "research" if card else VIEW_PATHS.get(path)
     if not view:
-        return 404, "Not found"
+        return 404, _not_found()
     date = query.get("date", [None])[0]
     date = date if date and DATE.match(date) and view in views.DATED else None
     with store.connect() as conn:
@@ -298,6 +318,7 @@ def render(path: str, query: dict) -> tuple[int, str]:
     if report:  # stars and warning lights follow the live watchlist, not the one saved with the scan
         watching = scan.watchlist()
         report = {**report, "stocks": [{**s, "watch": s["symbol"] in watching} for s in report["stocks"]]}
+        report["plan_funds"] = allocation.STRATEGIES[split_options(prefs())["strategy"]]["funds"]
         if view == "home":
             report = on_screen(report)
             report["buy_now"] = buynow.check(report, scores, holdings.excluded())
@@ -325,18 +346,16 @@ def render(path: str, query: dict) -> tuple[int, str]:
         body = views.how(prefs().get("sec_contact") or "")
     elif view == "backtest":
         body = views.backtest(summary(history))
-    elif view == "paper":
-        with store.connect() as conn:
-            body = paper_view.page(paper_view.gather(conn))
     elif view == "research":
-        body = research_view.page(scores, report, symbol)
+        radar_rows = radar.enrich(radar.load(), (report or {}).get("stocks") or [])
+        body = research_view.page(scores, report, symbol) + (radar_view.section(radar_rows) if symbol is None else "")
     elif view == "money":
         body = money_view.page(money_ctx.page_ctx(report, prefs(), month_amounts()))
     elif not report:
         body = views.empty_state()
     else:
         body = {"overview": views.overview, "stocks": views.stocks}.get(view, lambda r: _picks(r))(report)
-    return 200, views.shell(view, dict((k, l) for k, _, l in views.TABS)[view], body, report, dates, TOKEN, theme, status)
+    return 200, views.shell(view, dict((k, l) for k, _, l in views.TABS)[view], body, report, dates, TOKEN, theme, status, path)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -392,6 +411,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "Bad request."})
         if not isinstance(data, dict):
             return self._json(400, {"error": "Bad request."})
+        use_currency(data.get("currency") or prefs().get("currency"))
         self._json(*routes.dispatch(urllib.parse.urlsplit(self.path).path, data, sys.modules[__name__]))
 
 

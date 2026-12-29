@@ -68,7 +68,7 @@ def _tfsa_part(total: int, room: int, cap: float | None) -> tuple[int, str]:
 
 
 def split(amount: float, fund_signals: dict, picks: list[dict], rate: float | None, *, money: dict, tilt: dict | None = None,
-          stocks: bool = True, tfsa_max: float | None = None, today: dt.date | None = None) -> dict:
+          stocks: bool = True, tfsa_max: float | None = None, strategy: str | None = None, today: dt.date | None = None) -> dict:
     """{"total", "tfsa", "usd", "tfsa_why", "room", "lines"}. Each line has account, symbol, name, kind, rand, dollars, fee, invested."""
     total = max(int(round(float(amount))), 0)
     room = int(money_rules.tfsa(money, 0.0, today)["room"])
@@ -78,7 +78,7 @@ def split(amount: float, fund_signals: dict, picks: list[dict], rate: float | No
         cost = costs.tfsa_line(tfsa)
         lines.append({"account": "tfsa", "symbol": TFSA_SYMBOL, "name": TFSA_NAME, "kind": "fund", "rand": tfsa, "dollars": None,
                       "fee": cost["fee"], "invested": cost["invested"]})
-    usd = allocation.allocate_whole(total - tfsa, fund_signals, picks if stocks else [], rate, tilt)
+    usd = allocation.allocate_whole(total - tfsa, fund_signals, picks if stocks else [], rate, tilt, strategy)
     usd = sorted(usd, key=lambda x: (x["kind"] == "stock", -x["rand"]))  # funds first, biggest at the top
     timing = {s: (f or {}).get("timing") for s, f in fund_signals.items()}
     lines += [{**x, "account": "usd", "timing": timing.get(x["symbol"])} for x in usd]

@@ -100,37 +100,10 @@ def test_a_failed_push_is_retried_by_the_next_auto_update(on, monkeypatch):
     assert "Could not reach the cloud" in lines[0]
 
 
-def test_the_page_reads_the_cloud_record(on, monkeypatch):
-    from market_skew.ui import paper_view
-    monkeypatch.setattr(cloud, "state", lambda: {
-        "trades": [{"symbol": "ACN", "state": "filled"}], "start": {"budget_usd": 572.44},
-        "log": [{"at": "2026-12-07T21:20:00", "line": "hold ACN"}], "last_tick": "2026-12-07T21:30:00", "last_error": None})
-    monkeypatch.setattr(broker, "enabled", lambda: False)
-    ctx = paper_view.gather(sqlite3.connect(":memory:"))
-    assert ctx["trades"][0]["symbol"] == "ACN" and ctx["log"] == [("2026-12-07T21:20:00", "hold ACN")]
-    assert ctx["cloud"]["last_tick"] == "2026-12-07T21:30:00"
 
 
-def test_the_page_says_when_the_cloud_cannot_be_read(on, monkeypatch):
-    from market_skew.ui import paper_view
-
-    def boom():
-        raise cloud.CloudError("Could not reach the cloud")
-    monkeypatch.setattr(cloud, "state", boom)
-    monkeypatch.setattr(broker, "enabled", lambda: False)
-    ctx = paper_view.gather(sqlite3.connect(":memory:"))
-    assert "Could not reach the cloud" in ctx["error"]
 
 
-def test_the_page_shows_the_cloud_status_and_errors():
-    from market_skew.ui import paper_view
-    html = paper_view.page({"on": True, "trades": [], "log": [], "start": None,
-                            "cloud": {"last_tick": "2026-12-07T21:30:00", "last_error": "Alpaca said 500"}})
-    assert "Runs in the cloud" in html and "Alpaca said 500" in html
-    assert paper_view._local(None) == "not yet" and paper_view._local("junk") == "junk"
-    assert paper_view._local("2026-12-07T19:46:22") == "2026-12-07 19:46"  # a Mac line, already local
-    utc = dt.datetime(2026, 12, 7, 18, 9, tzinfo=dt.timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")
-    assert paper_view._local("2026-12-07T18:09:18Z") == utc
 
 
 def test_skew_paper_pushes_to_the_cloud(on, monkeypatch, capsys):

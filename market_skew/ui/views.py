@@ -1,45 +1,49 @@
 """Server-rendered pages. Every number on screen comes straight from the saved report; nothing is recalculated here."""
 from .. import allocation, claude_cli, gate, money_rules, prediction, system
 from . import buynow_view, levels_view, plain, plan_view, prediction_view, research_view, swing_view
-from .fmt import BUCKET_CLASS, count, cp_ratio, e, fold, money, pct, tone, ticker_link
+from .fmt import BUCKET_CLASS, count, cp_ratio, day, e, fold, in_dollars, money, pct, rand, tone, ticker_link, zar
 
 TABS = [("home", "/", "This month"), ("picks", "/picks", "Picks"), ("overview", "/market", "Market"), ("research", "/research", "Research"),
-        ("stocks", "/stocks", "Stocks"), ("backtest", "/backtest", "Track record"), ("paper", "/paper", "Paper fund"),
+        ("stocks", "/stocks", "Stocks"), ("backtest", "/backtest", "Track record"),
         ("how", "/how", "How it works"), ("more", "/more", "More"), ("money", "/money", "My money")]
 MAIN = ("home", "money", "more")  # the three links on every page; everything else opens from More
 ABOUT = {"picks": "Single stocks that passed the checks, with prices, and the stocks you own", "overview": "How the US market is doing, in plain English",
          "research": "A quality score for each company", "stocks": "Every stock from the latest scan, and your watchlist",
-         "backtest": "What happened after past scans", "paper": "The Picks, traded with pretend money", "how": "The rules behind it all, and settings"}
+         "backtest": "What happened after past scans", "how": "The rules behind it all, and settings"}
 DATED = ("picks", "overview", "research", "stocks")  # pages that show one day's report
 BUCKETS = ["Contrarian Bid", "Chase", "Hedged Rally", "Fear"]
 
+
+THEME_COLOUR = {"light": "#f7f5ef", "dark": "#121412"}  # --paper in app.css
 
 UPDATE_BAR = """<div class="update-bar" data-update role="status" hidden><span data-update-text></span>
 <button type="button" data-update-now>Update</button><button type="button" class="quiet" data-update-later>Later</button></div>"""
 
 
 def shell(view: str, title: str, body: str, report: dict | None, dates: list[str], token: str, theme: str,
-          status: dict) -> str:
+          status: dict, path: str | None = None) -> str:
     section = view if view in MAIN else "more"
     names = {key: (href, label) for key, href, label in TABS}
     tabs = "".join(f'<a href="{names[k][0]}"{(" aria-current=page" if k == view else " aria-current=true") if k == section else ""}>{names[k][1]}</a>'
                    for k in MAIN)
     sub = "" if view in MAIN and view != "more" else f"""<div class="sub">{f'<p class="crumb"><a href="/more">‹ More</a> <b>{e(title)}</b></p>' if view != "more" else ""}
-  {_date_nav(view, report, dates) if view in DATED else ""}
+  {_date_nav(view, report, dates, path) if view in DATED else ""}
   {f'<div class="sync">{_run_box(status, report)}</div>' if view in DATED or view == "more" else ""}</div>"""
     loader = _progress(status)
     return f"""<!doctype html><html lang="en" data-theme="{e(theme)}"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="skew-token" content="{e(token)}">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="{THEME_COLOUR.get(theme, "")}"><meta name="skew-token" content="{e(token)}">
 <title>{e(title)} · Market Skew</title><link rel="icon" href="/favicon.ico"><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head>
 <body data-view="{e(view)}" data-date="{e(report['date'] if report else '')}">
 {UPDATE_BAR}
 <header class="top">
   <div class="brand">Market Skew</div>
   <nav class="tabs" aria-label="Pages">{tabs}</nav>
-  <button class="quiet theme-toggle" type="button" data-theme-next aria-label="Switch light or dark">{'Light' if theme == 'dark' else 'Dark' if theme == 'light' else 'Light or dark'}</button>
+  <div class="top-right"><div class="currency" role="group" aria-label="Show amounts in">
+  <button type="button" data-show-in="zar" aria-label="Rand" aria-pressed="{'false' if in_dollars() else 'true'}">R</button><button type="button" data-show-in="usd" aria-label="Dollars" aria-pressed="{'true' if in_dollars() else 'false'}">$</button></div>
+  <button class="quiet theme-toggle" type="button" data-theme-next aria-label="Switch light or dark">{'Light' if theme == 'dark' else 'Dark' if theme == 'light' else 'Light or dark'}</button></div>
 </header>
-<main>{sub}{body + loader if view in ("home", "money") else loader + body}</main>
-{_chat() if (view in DATED or view in ("backtest", "paper", "how")) and claude_cli.available() else ""}
+<main>{"" if view in DATED else f'<h1 class="sr-only">{e(title)}</h1>'}{sub}{body + loader if view in ("home", "money") else loader + body}</main>
+{_chat() if (view in DATED or view in ("backtest", "how")) and claude_cli.available() else ""}
 </body></html>"""
 
 
@@ -49,14 +53,19 @@ def more() -> str:
     return f'<ul class="more-list">{rows}</ul>'
 
 
-def _date_nav(view: str, report: dict | None, dates: list[str]) -> str:
+def not_found() -> str:
+    return """<section class="empty"><h2>That page isn't here</h2>
+<p>It may have moved in an update. Everything the app has is on <a href="/">This month</a>, <a href="/money">My money</a> and <a href="/more">More</a>.</p></section>"""
+
+
+def _date_nav(view: str, report: dict | None, dates: list[str], path: str | None = None) -> str:
     if not report:
         return '<div class="months"><h1>No report yet</h1></div>'
     i = dates.index(report["date"]) if report["date"] in dates else 0
-    path = dict((k, h) for k, h, _ in TABS)[view]
+    path = e(path or dict((k, h) for k, h, _ in TABS)[view])  # a company card steps through its own dates
     older = f'<a class="nav-arrow" href="{path}?date={dates[i + 1]}" aria-label="Older report">‹</a>' if i + 1 < len(dates) else '<span class="nav-arrow off">‹</span>'
     newer = f'<a class="nav-arrow" href="{path}?date={dates[i - 1]}" aria-label="Newer report">›</a>' if i > 0 else '<span class="nav-arrow off">›</span>'
-    return f'<div class="months">{older}<h1>{e(report["date"])}</h1>{newer}</div>'
+    return f'<div class="months">{older}<h1>{e(day(report["date"]))}</h1>{newer}</div>'
 
 
 def _run_box(status: dict, report: dict | None) -> str:
@@ -105,11 +114,11 @@ def overview(r: dict) -> str:
     read = "".join(f"<li>{e(line)}</li>" for line in r["read"])
     failed = f", {r['failed_count']} chains failed" if r.get("failed_count") else ""
     meta = (f"Universe: top {r['universe']:,} US stocks by 21-day dollar volume. Skew read for {r['with_skew']:,}{failed}. "
-            f"Options expiry {e(r.get('expiry') or '–')}. Prices to the {e(r['date'])} close.")
+            f"Options expiry {e(day(r['expiry']) if r.get('expiry') else '–')}. Prices to the {e(day(r['date']))} close.")
     intraday = ('<p class="notice">Built while New York was still trading, so today\'s moves and volumes are partial. '
                 'The evening run replaces it.</p>' if r.get("intraday") else "")
     return f"""{intraday}
-<section class="block"><div class="block-head"><h2>The market in plain English</h2><span class="hint">Prices to the {e(r['date'])} close.</span></div>
+<section class="block"><div class="block-head"><h2>The market in plain English</h2><span class="hint">Prices to the {e(day(r['date']))} close.</span></div>
 {plain.answers(r)}</section>
 <section class="block"><div class="block-head"><h2>Who's on a winning streak?</h2><span class="hint">The last few weeks, one line per kind of business.</span></div>
 {plain.streaks(r.get('heatmap'), r.get('sectors') or [])}</section>
@@ -192,7 +201,8 @@ def stocks(r: dict) -> str:
 <span class="hint">Asym ranks names where the options bets lean bullish against a weak or flat price, plus a bonus when a falling name bounced today. Bearish set-ups score 0; use the Fear and Hedged Rally filters for those. A place to look, not a call.</span></div>
 <div class="filters"><div class="chips" role="group" aria-label="Filter by bucket">{"".join(chips)}</div>
 <label class="search"><span class="sr-only">Find a ticker</span><input type="search" placeholder="Find a ticker" data-search autocomplete="off" spellcheck="false"></label></div>
-<div class="table-wrap"><table class="data sortable stocks">{head}<tbody>{"".join(rows)}</tbody></table></div>
+<div class="table-wrap"><table class="data sortable stocks scan"><thead>{head}</thead><tbody>{"".join(rows)}</tbody></table></div>
+<p class="hint" data-none hidden>Nothing in this list matches.</p>
 <p class="hint">Showing the top {len(r["stocks"]):,} by Asym plus your watchlist. Every name is in the saved data.</p></section>"""
 
 
@@ -204,7 +214,7 @@ def backtest(result: dict) -> str:
             continue
         rows = "".join(f'<tr><td>{e(x["group"])}</td><td>{x["n"]:,}</td><td class="{tone(x["mean"])}">{pct(x["mean"], digits=2)}</td><td>{pct(x["hit"], False, 0)}</td></tr>' for x in h["rows"])
         blocks.append(f'<div class="horizon"><h3>{horizon} sessions later <span class="muted">· {h["dates"]} start dates</span></h3>'
-                      f'<table class="data"><tr><th>Group</th><th>Cases</th><th>Avg vs average stock</th><th>Beat the average</th></tr>{rows}</table></div>')
+                      f'<div class="table-wrap"><table class="data"><tr><th>Group</th><th>Cases</th><th>Avg vs average stock</th><th>Beat the average</th></tr>{rows}</table></div></div>')
     return f"""<section class="block"><div class="block-head"><h2>Track record</h2>
 <span class="hint">{result["days"]} daily run{"s" if result["days"] != 1 else ""} saved.</span></div>
 <p class="prose">Old option chains are not free, so there is no ten-year backtest. Every daily run is kept instead, and this page checks
@@ -214,7 +224,7 @@ result under about 60 start dates as noise.</p><div class="horizons">{"".join(bl
 
 def settings_block(contact: str) -> str:
     return f"""<section class="block prose"><h2>Settings</h2>
-<form data-settings><label>Email for SEC downloads <input type="email" name="sec_contact" maxlength="254" value="{e(contact)}" autocomplete="email"></label>
+<form class="money-form" data-settings><label class="money-field"><span>Email for SEC downloads</span><input class="text-input" type="email" name="sec_contact" maxlength="254" value="{e(contact)}" autocomplete="email"></label>
 <button type="submit">Save</button> <span class="hint" data-settings-status></span></form>
 <p class="hint">sec.gov requires a contact address from automated downloads of company filings. It is stored only on this {system.DEVICE} and sent only to sec.gov.</p></section>"""
 
@@ -239,7 +249,7 @@ the names always lean bullish. In a market-wide panic, "bullish" means "less sca
 the absolute read.</p>
 <h3>Asym</h3><p>50 × (bet score − ½ × price score), plus 25 when a falling name was up on the day, floored at zero. It ranks
 bullish-leaning set-ups only: every bearish name scores 0, so use the Fear and Hedged Rally filters for those.</p>
-<h3>Where the data comes from</h3><p>Nasdaq's public stock list, Yahoo Finance prices and option chains. No account or key. Yahoo
+<h3>Where the data comes from</h3><p>Nasdaq's public stock list, Yahoo Finance prices, option chains and company facts, and US rates and unemployment from the St. Louis Fed. No account or key. Yahoo
 quotes can be stale or thin for small names; those fall out rather than being guessed.</p>
 <h3>The Picks method, in one flow</h3><ol>
 <li><b>Quality.</b> The quality score says whether a company is attractive: growth, free cash, debt and how much filing history there is. A Quality score of @HIS@ or more is needed, and the score must not be marked Thin (too few filings to trust it).</li>
@@ -253,10 +263,10 @@ quotes can be stale or thin for small names; those fall out rather than being gu
 <ul><li><b>Index fund</b> (VOO, QQQ, SCHD): the S&amp;P 500 is 10%+ below its high, the fear gauge (VIX) is up 30%+ this month, the fund is 10%+ below its one-year high, options traders on the fund lean towards a bounce, and Google's prediction (if installed) does not point lower. It means: put this month's money for that fund in now, in one go.</li>
 <li><b>Stock</b>: already a Pick, Quality score 75+ after Claude's counter-argument, price under the bear case of its fair-value range, within 3% of a floor that held three or more times this year, not a stormy market, and Google's prediction (if installed) does not point lower.</li></ul>
 <p>It is still rules on public data, not advice. Drops can keep going, and a single company can fall on news no rule sees.</p>
-<h3>Your plan</h3><p>Type one amount on the first screen. The TFSA goes first, up to @MONTH@ a month (a twelfth of the yearly limit) or the maximum you set, and never more than the room you have left. The rest goes to the USD account. No line is smaller than @SMALLEST@, unless less than that is left to put in: smaller pieces join a bigger one, starting with single stocks. Of the USD money, QQQ, SCHD and VOO each get at least 15%, and what is left above that leans towards the funds whose options signal says it is a good time to add. Single stocks get 30%, split across the top two Picks; with no Picks, that 30% goes back to the funds. VOOG gets nothing new. The TFSA money goes to the Satrix S&amp;P 500 fund (STX500). Nothing is bought for you.</p>
+<h3>Your plan</h3><p>Type one amount on the first screen. The TFSA goes first, up to @MONTH@ a month (a twelfth of the yearly limit) or the maximum you set, and never more than the room you have left. The rest goes to the USD account. No line is smaller than @SMALLEST@, unless less than that is left to put in: smaller pieces join a bigger one, starting with single stocks. The rest of this describes the Signal-tilted strategy; the others use different funds the same way. Of the USD money, QQQ, SCHD and VOO each get at least 15%, and what is left above that leans towards the funds whose options signal says it is a good time to add. Single stocks get 30%, split across the top two Picks; with no Picks, that 30% goes back to the funds. VOOG gets nothing new. The TFSA money goes to the Satrix S&amp;P 500 fund (STX500). Nothing is bought for you.</p>
 <h3>Track record of the picks</h3><p>Each pick joins a paper record the day it is first picked and settles when it hits its stop, its target or its time limit. Results are after EasyEquities fees and shown next to VOO over the same stretch. If the picks don't beat VOO over a few months, keep it simple and stay in the index fund.</p>
 <p class="hint">For your own research. Not financial advice.</p></section>""".replace("@HIS@", str(gate.HIS_WAY_MIN)).replace(
-        "@MONTH@", plan_view.rand(money_rules.TFSA_MONTH)).replace("@SMALLEST@", plan_view.rand(allocation.MIN_LINE))
+        "@MONTH@", zar(money_rules.TFSA_MONTH)).replace("@SMALLEST@", zar(allocation.MIN_LINE))
 
 
 def _chat() -> str:
@@ -294,12 +304,27 @@ def picks_page(r: dict, amounts: dict, rate: float | None, amounts_set: bool = T
     else:
         mine = '<p class="hint">Add what you own to config/holdings.json and each one gets a warning light here.</p>'
     note = f'<p class="hint predict-missing">{e(prediction.MISSING_NOTE)}</p>' if r.get("forecaster_missing") else ""
+    conv = r.get("conviction") or {}
+    conv_regime = conv.get("regime") or {}
+    conv_global = conv_regime.get("global") or {}
+    conv_macro = conv_regime.get("macro") or {}
+    conv_line = ""
+    if conv:
+        parts = []
+        if conv_global.get("label") and conv_global["label"] != "unknown":
+            parts.append(f'Global markets: {e(conv_global["label"])}')
+        if conv_macro.get("regime") and conv_macro["regime"] != "unknown":
+            parts.append(f'Macro: {e(conv_macro["regime"])}')
+        if conv.get("candidates"):
+            parts.append(f'{conv["candidates"]} stocks scored across {conv["sources"]} data sources')
+        if parts:
+            conv_line = f'<p class="hint conviction-regime">{" · ".join(parts)}</p>'
     weather = "".join(x for x in (plain.market_up(r), plain.nervous(r)) if x)
     weather = f'<div class="answers">{weather}</div><p class="hint"><a href="/market">More on the Market page</a></p>' if weather else ""
     total = amounts.get("tfsa", 0) + amounts.get("usd", 0)
-    money_row = (fold("plan", "Your plan this month", f"{plan_view.rand(total)}, with costs and dollars", plan) if amounts_set else
+    money_row = (fold("plan", "Your plan this month", f"{rand(total)}, with costs and dollars", plan) if amounts_set else
                  '<p class="prose"><a href="/">Type this month\'s amount</a> to see how it would be split.</p>')
-    return f"""{note}{buynow_view.block(r.get("buy_now"))}
+    return f"""{note}{conv_line}{buynow_view.block(r.get("buy_now"))}
 {swing_view.section(r)}
 <div class="folds">{money_row}
 {fold("record", "Paper record", "How past picks did, no real money", f'<section class="block">{swing_view.record(r.get("swing_record") or [])}</section>')}

@@ -98,6 +98,7 @@ The first time you open it, the first screen asks "How much this month?". Nothin
 - Nasdaq's public stock list, for the universe of US stocks.
 - Yahoo Finance (through the `yfinance` library) for prices and option chains.
 - SEC EDGAR for company filings (revenue, cash flow, debt), used for the Quality score and fair-value range.
+- The St. Louis Fed (FRED) for US interest rates and unemployment, and world share indexes from Yahoo.
 - Frankfurter (European Central Bank rates) for the rand-to-dollar rate.
 - Optional: Google's TimesFM 2.5 model, downloaded once from Hugging Face, for a one-month price range with a track record.
 

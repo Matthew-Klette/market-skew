@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var allowedPort: Int?
     private var output = ""
     private var quitting = false
+    private var tint: NSKeyValueObservation?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
@@ -44,6 +45,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.underPageBackgroundColor = paper
+        webView.allowsBackForwardNavigationGestures = true
+        // The app has its own light and dark switch, so the title bar follows the page and not the Mac.
+        tint = webView.observe(\.themeColor) { [weak self] view, _ in
+            let colour = view.themeColor ?? paper
+            self?.window?.backgroundColor = colour
+            view.underPageBackgroundColor = colour
+            let dark = (colour.usingColorSpace(.sRGB)?.brightnessComponent ?? 1) < 0.5
+            self?.window?.appearance = view.themeColor == nil ? nil : NSAppearance(named: dark ? .darkAqua : .aqua)
+        }
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
@@ -67,11 +77,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         app.addItem(withTitle: "Quit \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         add(app, titled: appName, to: main)
         let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         add(edit, titled: "Edit", to: main)
         let view = NSMenu(title: "View")
         view.addItem(withTitle: "Reload", action: #selector(reload), keyEquivalent: "r").target = self
+        view.addItem(withTitle: "Back", action: #selector(goBack), keyEquivalent: "[").target = self
+        view.addItem(withTitle: "Forward", action: #selector(goForward), keyEquivalent: "]").target = self
         add(view, titled: "View", to: main)
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
@@ -88,6 +105,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     @objc private func reload() { webView.reload() }
+    @objc private func goBack() { webView.goBack() }
+    @objc private func goForward() { webView.goForward() }
 
     private func startServer() {
         let info = Bundle.main.infoDictionary ?? [:]

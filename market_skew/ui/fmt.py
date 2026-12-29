@@ -1,5 +1,9 @@
 """Small, pure formatting helpers shared by the views and the export."""
+import datetime as dt
+from contextvars import ContextVar
 from html import escape
+
+DOLLAR_RATE: ContextVar[float | None] = ContextVar("dollar_rate", default=None)  # rand per dollar while showing dollars; set per request
 
 BUCKET_CLASS = {"Contrarian Bid": "fresh", "Chase": "crowded", "Hedged Rally": "tighten", "Fear": "fear"}
 
@@ -26,6 +30,24 @@ def money(value) -> str:
     return f"{value:,.2f}" if value < 1000 else f"{value:,.0f}"
 
 
+def in_dollars() -> bool:
+    return bool(DOLLAR_RATE.get())
+
+
+def zar(value: float) -> str:
+    """Rand whatever the switch says: legal limits, JSE prices and boxes that are filled in in rand."""
+    return f"R{value:,.0f}"
+
+
+def rand(value: float) -> str:
+    """An amount kept in rand, shown in the currency picked at the top of the page."""
+    rate = DOLLAR_RATE.get()
+    if not rate:
+        return zar(value)
+    dollars = value / rate
+    return f"${dollars:,.2f}" if 0 < abs(dollars) < 100 else f"${dollars:,.0f}"
+
+
 def count(value) -> str:
     if value is None:
         return "–"
@@ -40,6 +62,15 @@ def cp_ratio(calls, puts) -> str:
     if not calls and not puts:
         return "–"
     return f"{(calls or 0) / max(puts or 0, 1):.2f}"
+
+
+def day(iso) -> str:
+    """2026-12-28 as "28 December 2026"; anything that isn't a date is shown as it came."""
+    try:
+        when = dt.date.fromisoformat(str(iso))
+    except ValueError:
+        return "" if iso is None else str(iso)
+    return f"{when.day} {when:%B %Y}"
 
 
 def ticker_link(symbol: str) -> str:

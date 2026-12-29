@@ -4,14 +4,14 @@ that runs `skew auto`. Off by default; `skew autoupdate off` removes it.
 When it runs: every half hour, at 22:20 and 23:20 (just after the New York close in South Africa, US summer and winter),
 at login, and on wake when the Mac slept through one of those times. Each run is a cheap check: it only scans when no
 report covers the latest New York close (scan.is_stale, the same rule as opening the app), so it scans once a day and,
-if the Mac was off or asleep at the close, the first time it is back on. Then it updates the paper fund when one is set up.
+if the Mac was off or asleep at the close, the first time it is back on.
 """
 import plistlib
 import subprocess
 import sys
 from pathlib import Path
 
-from . import broker, cloud, scan, store, system
+from . import scan, store, system
 
 LABEL = "com.marketskew.daily"
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,23 +20,18 @@ TIMES = [(22, 20), (23, 20)]
 
 
 def run(log=print) -> str:
-    """One check. Returns what it did: "scanned", "paper", "busy" or "nothing"."""
+    """One check. Returns what it did: "scanned", "busy" or "nothing"."""
     with store.connect() as conn:
         latest = store.report(conn)
     if scan.read_status().get("state") == "running":
         return "busy"
     if scan.is_stale(latest):
         try:
-            scan.run(log=log)  # the scan sends the Picks to the paper fund itself
+            scan.run(log=log)
         except RuntimeError as error:  # another scan holds the lock, or Yahoo refused: the next check tries again
             log(f"auto: {error}")
             return "busy"
         return "scanned"
-    if (broker.enabled() or cloud.enabled()) and latest:
-        with store.connect() as conn:
-            if broker.synced_for(conn) != latest["date"]:
-                broker.safe_sync(conn, latest, latest["date"], log=log)
-                return "paper"
     return "nothing"
 
 

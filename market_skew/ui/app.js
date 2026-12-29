@@ -10,7 +10,8 @@
       if (!th.dataset.sort) return;
       th.tabIndex = 0;
       const sort = () => {
-        const down = th.getAttribute("aria-sort") !== "descending";
+        const now = th.getAttribute("aria-sort"); // first click: biggest number first, names from A
+        const down = now ? now !== "descending" : th.dataset.sort === "num";
         heads.forEach((h) => h.removeAttribute("aria-sort"));
         th.setAttribute("aria-sort", down ? "descending" : "ascending");
         const body = table.tBodies[0];
@@ -34,6 +35,7 @@
   const chips = [...document.querySelectorAll("[data-filter]")];
   const search = document.querySelector("[data-search]");
   const sectorPick = document.querySelector("[data-sector]");
+  const filterKey = `filter:${document.body.dataset.view}`;
   const applyFilter = () => {
     const active = chips.find((c) => c.getAttribute("aria-pressed") === "true")?.dataset.filter || "all";
     const text = (search?.value || "").trim().toUpperCase();
@@ -43,6 +45,9 @@
       const matches = !text || row.dataset.symbol.startsWith(text) || (row.dataset.name || "").includes(text);
       row.hidden = !(inBucket && inSector && matches);
     });
+    const none = document.querySelector("[data-none]");
+    if (none) none.hidden = !!document.querySelector("table.stocks tbody tr:not([hidden])");
+    try { sessionStorage.setItem(filterKey, JSON.stringify([active, search?.value || "", sectorPick?.value || ""])); } catch { /* storage off: filters just start fresh */ }
   };
   chips.forEach((chip) => chip.addEventListener("click", () => {
     chips.forEach((c) => c.setAttribute("aria-pressed", String(c === chip)));
@@ -50,9 +55,22 @@
   }));
   search?.addEventListener("input", applyFilter);
   sectorPick?.addEventListener("change", applyFilter);
+  // Coming back from a company card keeps the list as it was left.
+  if (chips.length) {
+    try {
+      const [active, text, sector] = JSON.parse(sessionStorage.getItem(filterKey)) || [];
+      const chip = chips.find((c) => c.dataset.filter === active);
+      if (chip) {
+        chips.forEach((c) => c.setAttribute("aria-pressed", String(c === chip)));
+        if (search) search.value = text || "";
+        if (sectorPick) { sectorPick.value = sector || ""; if (sectorPick.selectedIndex < 0) sectorPick.value = ""; }
+        applyFilter();
+      }
+    } catch { /* same */ }
+  }
 
   document.querySelectorAll("[data-star]").forEach((star) => star.addEventListener("click", async () => {
-    const result = await post("/watch", { symbol: star.dataset.star });
+    const result = await post("/watch", { symbol: star.dataset.star }).catch(() => ({ error: true }));
     if (result.error) return;
     star.setAttribute("aria-pressed", String(result.on));
     star.closest("tr").dataset.watch = result.on ? "1" : "0";
@@ -91,15 +109,19 @@
     location.reload();
   }));
 
+  let saving = Promise.resolve(); // the first screen's last save, waited for before the page reloads
   // First screen: the split is drawn by the server as you type, and saved once you pause or leave the box.
   const home = document.querySelector("[data-home]");
   if (home) {
     const amount = home.querySelector("[data-home-amount]");
     const stocks = home.querySelector("[data-home-stocks]");
     const most = home.querySelector("[data-home-tfsa]");
+    const strat = home.querySelector("[data-home-strategy]");
     const out = home.querySelector("[data-home-result]");
     let seq = 0, drawTimer, saveTimer, drawn = null;
-    const typed = () => ({ amount: amount.value, stocks: stocks.checked, tfsa_max: most.value });
+    // Untouched boxes send the exact rand behind them, so a rounded dollar amount never replaces what was saved.
+    const exact = (box) => (box.value === box.defaultValue && box.dataset.exact ? box.dataset.exact : undefined);
+    const typed = () => ({ currency: home.dataset.currency, amount: amount.value, amount_rand: exact(amount), stocks: stocks.checked, tfsa_max: most.value, tfsa_max_rand: exact(most), strategy: strat ? strat.value : undefined });
     const draw = (r) => {
       // Only when it changed: redrawing under a click (leaving the amount box saves) would lose the tick.
       if (r.html !== drawn) { out.innerHTML = r.html; drawn = r.html; } // built and escaped by the server
@@ -113,9 +135,24 @@
       if (r.error) { out.textContent = r.error; drawn = null; return; }
       draw(r);
     };
-    const saveNow = () => { clearTimeout(drawTimer); clearTimeout(saveTimer); send(true); };
+    const saveNow = () => { clearTimeout(drawTimer); clearTimeout(saveTimer); saving = send(true); };
+    const reformat = (box) => {
+      const pos = box.selectionStart;
+      const before = box.value;
+      const commasBefore = (before.slice(0, pos).match(/,/g) || []).length;
+      const digits = before.replace(/[^\d.]/g, "");
+      const dot = digits.indexOf(".");
+      const whole = dot === -1 ? digits : digits.slice(0, dot);
+      const dec = dot === -1 ? "" : "." + digits.slice(dot + 1, dot + 3);
+      const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+      box.value = grouped + dec;
+      const commasAfter = (box.value.slice(0, pos).match(/,/g) || []).length;
+      const newPos = Math.max(0, pos + commasAfter - commasBefore);
+      box.setSelectionRange(newPos, newPos);
+    };
     [amount, most].forEach((box) => {
       box.addEventListener("input", () => {
+        reformat(box);
         home.querySelector("[data-home-hint]").textContent = "";
         clearTimeout(drawTimer); clearTimeout(saveTimer);
         drawTimer = setTimeout(() => send(false), 120);
@@ -125,6 +162,7 @@
       box.addEventListener("keydown", (ev) => { if (ev.key === "Enter") saveNow(); });
     });
     stocks.addEventListener("change", saveNow);
+    if (strat) strat.addEventListener("change", saveNow);
     // Tick a line off once the money is in it. The server saves it and draws the list again.
     out.addEventListener("change", async (ev) => {
       const box = ev.target.closest("[data-bought]");
@@ -171,8 +209,11 @@
     holdingsEl.querySelector("[data-save-holdings]").addEventListener("click", async () => {
       const rows = [...body.querySelectorAll("tr[data-holding]")].map((tr) => {
         const get = (f) => tr.querySelector(`[data-f="${f}"]`);
-        return { symbol: get("symbol").value.trim().toUpperCase(), account: get("account").value, units: get("units").value,
-                 avg_price: get("avg_price").value, last_buy: get("last_buy").value, new_money: get("new_money").checked };
+        return { symbol: get("symbol").value.trim().toUpperCase(), account: get("account").value,
+                 category: get("category").value, kind: tr.dataset.kind, units: get("units").value,
+                 avg_price: get("avg_price").value, last_buy: get("last_buy").value,
+                 stop: get("stop").value, target: get("target").value,
+                 until: get("until").value, new_money: get("new_money").checked };
       }).filter((r) => r.symbol);
       const out = await post("/holdings", { holdings: rows }).catch(() => ({ error: "The app did not answer." }));
       if (out.error) return say(status, out.error);
@@ -228,21 +269,42 @@
   });
 
   // Theme: saved by the app, so it survives a restart.
+  document.querySelectorAll("[data-show-in]").forEach((btn) => btn.addEventListener("click", async () => {
+    if (btn.getAttribute("aria-pressed") === "true") return;
+    await saving;
+    const r = await post("/currency", { currency: btn.dataset.showIn }).catch(() => ({ error: "The app did not answer. Try again." }));
+    if (r.error) {
+      const group = btn.closest(".currency"), note = group.previousElementSibling || document.createElement("span");
+      note.className = "hint"; note.setAttribute("role", "status"); note.textContent = r.error;
+      group.before(note);
+      return;
+    }
+    location.reload();
+  }));
+  // The Mac window takes its title bar colour from this tag. Empty while the theme follows the Mac, so the window does too.
+  const tint = document.querySelector('meta[name="theme-color"]');
+  const paintWindow = () => {
+    if (tint) tint.content = document.documentElement.dataset.theme === "system" ? "" : getComputedStyle(document.body).backgroundColor;
+  };
+  paintWindow();
   document.querySelector("[data-theme-next]")?.addEventListener("click", async (e) => {
     const current = document.documentElement.dataset.theme;
     const showingDark = current === "dark" || (current === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
     const next = showingDark ? "light" : "dark";
     document.documentElement.dataset.theme = next;
     e.currentTarget.textContent = next === "dark" ? "Light" : "Dark";
+    paintWindow();
     if (token) post("/theme", { theme: next });
   });
 
+  const typed = new Set(); // editors holding something not saved yet
   // Settings: the SEC contact email.
   document.querySelector("[data-settings]")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const note = document.querySelector("[data-settings-status]");
-    const out = await post("/settings", { sec_contact: e.currentTarget.sec_contact.value });
+    const form = e.currentTarget, note = document.querySelector("[data-settings-status]");
+    const out = await post("/settings", { sec_contact: form.sec_contact.value }).catch(() => ({ error: "The app did not answer." }));
     note.textContent = out.error || "Saved.";
+    if (!out.error) typed.delete(form);
   });
 
   // Run now, then follow progress until the report is ready.
@@ -265,6 +327,25 @@
     if (s.eta) etaAt = Date.now() + s.eta * 1000;
   };
   setInterval(() => { if (etaAt && panel && !panel.hidden) panel.querySelector("[data-p-eta]").textContent = etaText(Math.max(0, (etaAt - Date.now()) / 1000)); }, 1000);
+  let homeTypedAt = 0; // the first screen saves itself a moment after typing, so a reload only has to wait for a pause
+  document.querySelector("main").addEventListener("input", (ev) => { 
+    const editor = ev.target.closest("[data-holdings], [data-milestones], form");
+    if (editor) typed.add(editor);
+    if (ev.target.closest("[data-home]")) homeTypedAt = Date.now();
+  });
+  document.querySelector("main").addEventListener("click", (ev) => { 
+    if (ev.target.closest("[data-add-row], [data-remove-row]")) typed.add(ev.target.closest("[data-holdings], [data-milestones]") || ev.target);
+  }, true);
+  const chatting = () => !!document.querySelector(".chat-log")?.childElementCount || !!document.querySelector(".chat textarea")?.value.trim();
+  const typingAmount = () => Date.now() - homeTypedAt < (document.activeElement?.closest("[data-home]") ? 30000 : 3000);
+  const offerReload = () => {
+    if (document.querySelector("[data-fresh]")) return;
+    const bar = document.createElement("div"), text = document.createElement("span"), go = document.createElement("button");
+    bar.className = "update-bar"; bar.dataset.fresh = ""; bar.setAttribute("role", "status");
+    text.textContent = typed.size ? "The scan is done. Save what you typed first, then show the new numbers." : "The scan is done. Showing the new numbers clears this chat.";
+    go.type = "button"; go.textContent = "Show them"; go.addEventListener("click", () => location.reload());
+    bar.append(text, go); document.querySelector("header.top").before(bar);
+  };
   // Always watching, not only after "Run now": the app starts its own scan on open (and the scheduled one runs on its own),
   // often after this page was drawn. A missed or failed check never stops the watching.
   let sawRun = !!runButton?.disabled;
@@ -280,8 +361,13 @@
         if (runStatus) runStatus.textContent = s.eta ? etaText(s.eta) : "Working";
         paint(s);
       } else if (s.state === "done" && sawRun) {
-        location.reload();
-        return;
+        if (typingAmount()) { setTimeout(tick, 2000); return; }
+        if (!typed.size && !chatting()) { location.reload(); return; }
+        sawRun = false; // never reload over something half typed, or a chat: offer the new numbers instead
+        if (panel) panel.hidden = true;
+        if (runButton) { runButton.disabled = false; runButton.textContent = "Run now"; }
+        if (runStatus) runStatus.textContent = "New numbers are ready";
+        offerReload();
       } else if (s.state === "failed" && sawRun) {
         sawRun = false;
         if (panel) panel.hidden = true;

@@ -28,7 +28,9 @@ def listed(names: list[str]) -> str:
 
 
 def plan_funds(r: dict) -> dict:
-    return {s: f for s, f in (r.get("funds") or {}).items() if s in NEW_MONEY}
+    """Signals for the funds this month's money can go to: the chosen strategy's, when the page says which."""
+    chosen = r.get("plan_funds")
+    return {s: f for s, f in (r.get("funds") or {}).items() if s in NEW_MONEY and (chosen is None or s in chosen)}
 
 
 def size(value: float) -> str:

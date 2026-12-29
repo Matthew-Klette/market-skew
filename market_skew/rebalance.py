@@ -40,10 +40,12 @@ def values(holdings: list[dict], closes: dict, quotes: dict, rate: float | None)
         if h["account"] == "tfsa":
             price, fx = (quotes.get(h["symbol"]) or {}).get("price"), 1.0
         else:
-            price, fx = closes.get(h["symbol"]), rate
+            price = closes.get(h["symbol"]) or h.get("last_buy") or h.get("avg_price")  # flagged `at_cost` below
+            fx = rate
         rand = units * price * fx if units is not None and price and fx else None
         out.append({"symbol": h["symbol"], "account": h["account"], "units": units, "price": price,
-                    "rand": rand, "sleeve": sleeve_of(h["symbol"])})
+                    "rand": rand, "sleeve": sleeve_of(h["symbol"]),
+                    "at_cost": h["account"] != "tfsa" and bool(price) and not closes.get(h["symbol"])})
     return out
 
 

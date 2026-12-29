@@ -8,6 +8,19 @@ from .fmt import e, money
 NOTE = "Candidate areas where the price has stopped before, not buy signals. Add in pieces."
 
 
+def _spread(ys: list[float], gap: float, top: float, bottom: float) -> list[float]:
+    """Moves label heights apart by at least gap, in order, inside top..bottom, so close prices stay readable."""
+    order = sorted(range(len(ys)), key=lambda i: ys[i])
+    placed: list[float] = []
+    for i in order:
+        placed.append(max(ys[i], top, placed[-1] + gap if placed else top))
+    limit = bottom
+    for n in reversed(range(len(placed))):
+        placed[n] = min(placed[n], limit)
+        limit = placed[n] - gap
+    return [placed[order.index(i)] for i in range(len(ys))]
+
+
 def _svg(symbol: str, where: str, data: dict, last_buy: float | None, compact: bool) -> str:
     closes, found, last = data["closes"], data.get("levels") or [], data["last"]
     w, h = (240, 64) if compact else (360, 120)
@@ -20,12 +33,13 @@ def _svg(symbol: str, where: str, data: dict, last_buy: float | None, compact: b
     step = max(1, len(closes) // 120)
     pts = [*range(0, len(closes), step), len(closes) - 1]
     line = " ".join(f"{x(i):.1f},{y(closes[i]):.1f}" for i in dict.fromkeys(pts))
-    guides = "".join(
-        f'<line class="lv-floor" x1="{pad_l}" x2="{w - pad_r}" y1="{y(f["level"]):.1f}" y2="{y(f["level"]):.1f}"/>'
-        f'<text class="lv-label" x="{w - pad_r + 4}" y="{y(f["level"]) + 3.5:.1f}">${e(money(f["level"]))}</text>' for f in found)
-    if last_buy:
-        guides += (f'<line class="lv-buy" x1="{pad_l}" x2="{w - pad_r}" y1="{y(last_buy):.1f}" y2="{y(last_buy):.1f}"/>'
-                   f'<text class="lv-label" x="{w - pad_r + 4}" y="{y(last_buy) + 3.5:.1f}">your buy</text>')
+    tags = [(x["level"], "lv-label", f"${money(x['level'])}") for x in found]
+    tags += [(last_buy, "lv-label", "your buy")] if last_buy else []
+    tags += [(last, "lv-label now", f"${money(last)}")]
+    heights = _spread([y(value) + 3.5 for value, _, _ in tags], 12, 10, h - 3)
+    labels = "".join(f'<text class="{cls}" x="{w - pad_r + 4}" y="{at:.1f}">{e(text)}</text>' for (_, cls, text), at in zip(tags, heights))
+    rule = lambda cls, value: f'<line class="{cls}" x1="{pad_l}" x2="{w - pad_r}" y1="{y(value):.1f}" y2="{y(value):.1f}"/>'
+    guides = "".join(rule("lv-floor", f["level"]) for f in found) + (rule("lv-buy", last_buy) if last_buy else "")
     levels_text = (", ".join(f"${money(f['level'])}" for f in found) + ".") if found else "none found."
     title = f"{symbol}: one year of closing prices"
     desc = (f"Line chart from {data['start']} to {data['end']}, ending at ${money(last)} today. "
@@ -35,7 +49,7 @@ def _svg(symbol: str, where: str, data: dict, last_buy: float | None, compact: b
             f'<title id="{tid}">{e(title)}</title><desc id="{did}">{e(desc)}</desc>{guides}'
             f'<polyline class="lv-line" points="{line}"/>'
             f'<circle class="lv-now" cx="{x(len(closes) - 1):.1f}" cy="{y(last):.1f}" r="3"/>'
-            f'<text class="lv-label now" x="{w - pad_r + 4}" y="{y(last) + 3.5:.1f}">${e(money(last))}</text></svg>')
+            f'{labels}</svg>')
 
 
 def _lines(found: list[dict], last_buy: float | None) -> str:

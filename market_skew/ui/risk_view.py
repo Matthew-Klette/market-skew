@@ -1,6 +1,6 @@
 """Money tab: "What a bad year looks like", from the mix's own history in rand. Historical, not a bell curve."""
-from .fmt import e
-from .goal_view import NOT_A_FORECAST, rand
+from .fmt import e, in_dollars, rand
+from .goal_view import NOT_A_FORECAST
 
 
 GAIN = " In rand it was a gain: a weaker rand lifts dollar funds."
@@ -42,7 +42,7 @@ def block(r: dict) -> str:
     stress = f'<h3 class="plan-sub">If an old fall came back</h3><ul class="prose">{stress}</ul>' if stress else \
         '<p class="hint">The saved history is too short to replay 2022 or March 2020.</p>'
     proxy = " ".join(f"{n} before {v['from']} is {v['proxy']} in rand." for n, v in r["notes"].items() if v.get("from"))
-    return (f'<section class="block">{head}<p class="prose">{e(basis)} Amounts are in rand, from {e(_month(s["from"]))} to {e(_month(s["to"]))} '
+    return (f'<section class="block">{head}<p class="prose">{e(basis)} {'Worked out in rand and shown in dollars at the latest rate' if in_dollars() else 'Amounts are in rand'}, from {e(_month(s["from"]))} to {e(_month(s["to"]))} '
             f'({s["months"]} months of {e(r["label"])}). {e(proxy)}</p>'
             f'<div class="tiles four">{tiles}</div>'
             f'<h3 class="plan-sub">Biggest fall</h3><p class="prose"><b>{e(f"{s["drawdown"]["depth"] * 100:.1f}%")}</b> down. {e(_drawdown(s["drawdown"]))}</p>{stress}'

@@ -11,6 +11,7 @@ from . import allocation, costs, monthly
 
 KEEP = ("account", "symbol", "name", "kind", "rand", "timing", "done")
 ACCOUNTS = ("tfsa", "usd")
+FUNDS = {s for chosen in allocation.STRATEGIES.values() for s in chosen["funds"]}  # every strategy's, or its ticks would not stick
 WHYS = ("full", "month", "cap", "room", "fits")
 
 
@@ -22,7 +23,7 @@ def _known(x: dict) -> bool:
     """A fund the app buys in that account, or a single stock in the USD account."""
     if x.get("account") == "tfsa":
         return x.get("kind") == "fund" and x["symbol"] == monthly.TFSA_SYMBOL
-    return x.get("account") == "usd" and (x.get("kind") == "stock" or x.get("kind") == "fund" and x["symbol"] in allocation.FUND_ORDER)
+    return x.get("account") == "usd" and (x.get("kind") == "stock" or x.get("kind") == "fund" and x["symbol"] in FUNDS)
 
 
 def _good_line(x) -> bool:

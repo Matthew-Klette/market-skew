@@ -102,7 +102,8 @@ def board(rows: list[dict]) -> str:
 <span class="hint">Every company with SEC numbers, best score first. A place to look, not a buy list. Click a heading to sort.</span></div>
 <div class="filters"><div class="chips" role="group" aria-label="Filter by label">{chips}</div>
 <div class="filter-right">{select}<label class="search"><span class="sr-only">Find a company</span><input type="search" placeholder="Find a company" data-search autocomplete="off" spellcheck="false"></label></div></div>
-<div class="table-wrap"><table class="data sortable stocks board">{head}<tbody>{body}</tbody></table></div>
+<div class="table-wrap"><table class="data sortable stocks board"><thead>{head}</thead><tbody>{body}</tbody></table></div>
+<p class="hint" data-none hidden>Nothing in this list matches.</p>
 <p class="hint">{len(rows):,} companies. WATCH is 80 and up, OK 65 to 79, PASS below 65. Greyed scores rest on too few filings to trust. Market's view is a proxy (see How it works).</p></section>"""
 
 

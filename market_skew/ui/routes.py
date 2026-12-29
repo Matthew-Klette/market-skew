@@ -2,8 +2,9 @@
 scan control), passed in so this file never imports it. Every handler takes the parsed JSON object and returns (status, body)."""
 import re
 
-from .. import bought, breaking, holdings, monthly, settings, store
+from .. import allocation, bought, breaking, holdings, monthly, settings, store
 from . import chat, home_view, money_ctx
+from .fmt import DOLLAR_RATE
 
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -69,16 +70,38 @@ def _settings(data, app):
     return 200, {"sec_contact": contact}
 
 
+def _in_rand(data: dict, key: str) -> float | None:
+    """A typed amount as rand. A dollar box nobody touched comes with the exact rand behind it."""
+    if data.get("currency") != "usd":
+        return monthly.parse_amount(data.get(key))
+    if data.get(f"{key}_rand") is not None:
+        return monthly.parse_amount(data[f"{key}_rand"])
+    value, rate = monthly.parse_amount(data.get(key)), DOLLAR_RATE.get()
+    if value is not None and not rate:
+        raise ValueError("There is no exchange rate yet. Switch to rand, or run a scan first.")
+    return None if value is None else float(round(value * rate))
+
+
+def _currency(data, app):
+    currency = "usd" if data.get("currency") == "usd" else "zar"
+    if currency == "usd" and not app.dollar_rate():
+        return 200, {"error": "There is no exchange rate yet. Run a scan first."}
+    app.save_prefs({"currency": currency})
+    return 200, {"currency": currency}
+
+
 def _typed(data) -> tuple[float, dict]:
     """The amount and the two options from the first screen. ValueError with the sentence to show when they can't be used."""
-    amount = monthly.parse_amount(data.get("amount"))
+    amount = _in_rand(data, "amount")
     if amount is None:
         raise ValueError("Type an amount and the split shows here.")
     try:
-        most = monthly.parse_amount(data.get("tfsa_max"))
+        most = _in_rand(data, "tfsa_max")
     except ValueError:
         raise ValueError("The monthly TFSA amount should be rand, like 3000.") from None
-    return amount, {"stocks": data.get("stocks") is not False, "tfsa_max": most}
+    strat = data.get("strategy")
+    return amount, {"stocks": data.get("stocks") is not False, "tfsa_max": most,
+                    "strategy": strat if isinstance(strat, str) and strat in allocation.STRATEGIES else None}
 
 
 def _split(data, app):
@@ -130,7 +153,7 @@ def _update(data, app):
     return 200, app.begin_update()
 
 
-ROUTES = {"/update/check": _update_check, "/update": _update, "/accept": _accept, "/run": _run, "/watch": _watch, "/exclude": _exclude, "/include": _include,"/theme": _theme, "/settings": _settings, "/split": _split, "/bought": _bought,
+ROUTES = {"/update/check": _update_check, "/update": _update, "/accept": _accept, "/run": _run, "/watch": _watch, "/exclude": _exclude, "/include": _include,"/theme": _theme, "/currency": _currency, "/settings": _settings, "/split": _split, "/bought": _bought,
           "/ask": _ask}
 
 

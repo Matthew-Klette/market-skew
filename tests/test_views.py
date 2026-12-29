@@ -88,7 +88,7 @@ def test_his_way_section_shows_levels_reasons_prediction_and_record_escaped():
     html = views.picks_page(dict(REPORT, swing=[trade], swing_record=[row], predictions={"<X>": pred}), {"tfsa": 0, "usd": 0}, None)
     assert "<h2>Picks</h2>" in html and "A quality company at a good moment, with a buy price, a stop and a target." in html
     assert "Adventurous" not in html and "Conservative" not in html
-    assert "Sell if below" in html and "$46.00" in html and "Take profit at" in html and "2026-12-16" in html
+    assert "Sell if below" in html and "$46.00" in html and "Take profit at" in html and "16 December 2026" in html
     assert "Not on EasyEquities" in html and "Google&#x27;s prediction" in html or "Google's prediction" in html
     assert "<X>" not in html and "&lt;X&gt;" in html
     assert "Hit the target" in html and "+19.0%" in html and "VOO same period" in html
@@ -128,7 +128,7 @@ def test_open_swing_trade_shows_return_after_fees_if_sold_now():
     row = dict(symbol="AA", date="2026-11-02", entry=100.0, stop=90.0, target=120.0, until="2026-11-30", status="open",
                exit_date=None, exit_price=None, net_ret=None, now=110.0, ret=0.086, voo_ret=0.03)
     html = views.picks_page(dict(REPORT, swing=[], swing_record=[row]), {"tfsa": 0, "usd": 0}, None)
-    assert "after fees if sold now" in html
+    assert "After fees (open: if sold now)" in html
 
 
 def test_picks_points_to_the_first_screen_until_there_is_an_amount():

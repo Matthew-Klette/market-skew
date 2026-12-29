@@ -19,11 +19,9 @@ def test_scans_when_no_report_covers_the_latest_close(monkeypatch, tmp_path):
     assert auto.run() == "scanned" and calls == ["scan"]
 
 
-def test_only_updates_the_paper_fund_when_the_report_is_current(monkeypatch):
+def test_a_current_report_does_nothing_and_never_trades(monkeypatch):
     monkeypatch.setattr(store, "connect", _fake_connect)
     calls = _patch(monkeypatch, {"date": "2026-11-20"}, stale=False, enabled=True, synced="2026-11-19")
-    assert auto.run() == "paper" and calls == [("paper", "2026-11-20")]
-    calls = _patch(monkeypatch, {"date": "2026-11-20"}, stale=False, enabled=True, synced="2026-11-20")
     assert auto.run() == "nothing" and calls == []
 
 

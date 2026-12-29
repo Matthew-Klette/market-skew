@@ -22,7 +22,8 @@ def holdings_check(scored: pd.DataFrame, mine: set[str]) -> list[dict]:
     out = []
     for r in rows.to_dict("records"):
         kind, label, why = timing(r["bucket"])
-        out.append({"symbol": r["symbol"], "name": r.get("name") or r["symbol"], "light": kind, "label": label,
+        name = r.get("name")  # NaN when the scan has no name for it, which would print as "nan"
+        out.append({"symbol": r["symbol"], "name": name if isinstance(name, str) and name else r["symbol"], "light": kind, "label": label,
                     "why": why, "price": float(r["close"]), "ret_1m": float(r["ret_1m"])})
     missing = sorted(mine - set(rows["symbol"]))
     out += [{"symbol": s, "name": s, "light": "none", "label": "No reading", "why": "Not in today's scan (no usable option quotes).",

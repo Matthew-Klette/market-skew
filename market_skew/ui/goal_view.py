@@ -1,20 +1,17 @@
 """Money tab: "Will I get there?" form, the 10/50/90 fan (inline SVG, colours from the page tokens) and the plain numbers."""
 from .. import goal, milestones, system
-from .fmt import e
+from .fmt import DOLLAR_RATE, e, in_dollars, rand, zar
 
 W, H, PAD_L, PAD_R, PAD_T, PAD_B = 640, 260, 62, 14, 14, 30
 HOT = 0.12  # above this a year the sampled history was a strong stretch; the page says so
 NOT_A_FORECAST = "Past returns, resampled; not a forecast."
 
 
-def rand(value: float) -> str:
-    return f"R{value:,.0f}"
-
-
 def compact(value: float) -> str:
+    sign, value = ("$", value / DOLLAR_RATE.get()) if in_dollars() else ("R", value)
     if value >= 1e6:
-        return f"R{value / 1e6:.1f}m"
-    return f"R{value / 1e3:.0f}k" if value >= 1e3 else f"R{value:.0f}"
+        return f"{sign}{value / 1e6:.1f}m"
+    return f"{sign}{value / 1e3:.0f}k" if value >= 1e3 else f"{sign}{value:.0f}"
 
 
 def fan_svg(fan: dict, target: float, top: float | None = None) -> str:
@@ -32,7 +29,7 @@ def fan_svg(fan: dict, target: float, top: float | None = None) -> str:
     step = max(1, len(years) // 8)
     xticks = "".join(f'<text class="fan-label" x="{x(i):.1f}" y="{H - 8}" text-anchor="middle">{years[i]}y</text>' for i in range(0, len(years), step))
     last = fan["p50"][-1]
-    label = (f"Value in today's rand over {years[-1]} years. After {years[-1]} years: low {rand(fan['p10'][-1])}, "
+    label = (f"Value in today's {'dollars' if in_dollars() else 'rand'} over {years[-1]} years. After {years[-1]} years: low {rand(fan['p10'][-1])}, "
              f"middle {rand(last)}, high {rand(fan['p90'][-1])}. Target {rand(target)}.")
     return (f'<svg class="fan" viewBox="0 0 {W} {H}" role="img" aria-label="{e(label)}">{yticks}{xticks}'
             f'<polygon class="fan-band" points="{band}"/><polyline class="fan-edge" points="{line("p10")}"/><polyline class="fan-edge" points="{line("p90")}"/>'
@@ -53,11 +50,12 @@ def form(g: dict) -> str:
     return (f'<form class="money-form" data-goal-form>'
             f'{_field("target", "Target, in today\'s rand", f["target"], "2000000", "R ", "1000")}'
             f'{_field("years", "Years (1 to 40)", f["years"], "20", "", "1")}'
-            f'{_field("start", "Starting value", f["start"] if g["saved"] else None, rand(d["start"]) + " (your holdings)", "R ", "100")}'
-            f'{_field("monthly", "Added each month", f["monthly"] if g["saved"] else None, rand(d["monthly"]) + " (this month\'s plan)", "R ", "100")}'
+            f'{_field("start", "Starting value", round(f["start"]) if g["saved"] and f["start"] is not None else None, f"{d['start']:,.0f}", "R ", "100")}'
+            f'{_field("monthly", "Added each month", round(f["monthly"]) if g["saved"] and f["monthly"] is not None else None, f"{d['monthly']:,.0f}", "R ", "100")}'
             f'{_field("inflation", "Inflation a year", pct, "4.5", "", "0.1")}'
             f'<label class="money-field check"><span>Mix</span><span><input type="checkbox" name="actual"{" checked" if f["actual"] else ""}> use my actual split</span></label>'
-            f'<button type="submit">Show me</button> <span class="hint" data-goal-status></span></form>')
+            f'<button type="submit">Show me</button> <span class="hint" data-goal-status></span></form>'
+            f'<p class="hint">Left blank, it starts from your holdings and adds this month\'s amount every month.</p>')
 
 
 def _mix_line(g: dict) -> str:
@@ -111,10 +109,10 @@ def _milestone_row(m: dict | None) -> str:
            f'<span class="meter-fill" style="width:{(pct or 0) * 100:.1f}%"></span></div>')
     label = "–" if pct is None else f"{pct * 100:.0f}%"
     return (f'<tr data-milestone data-status="{"ok" if m["status"] == "done" else "unknown" if pct is None else "open"}">'
-            f'<td><input type="text" data-f="label" value="{e(m["label"])}" maxlength="{milestones.MAX_LABEL}" aria-label="Milestone name"></td>'
-            f'<td><select data-f="kind" aria-label="Kind">{kinds}</select></td>'
-            f'<td><input type="number" min="0" step="any" inputmode="decimal" data-f="value" value="{value}" aria-label="Amount"></td>'
-            f'<td class="milestone-progress">{bar}<span class="muted">{label} complete</span></td><td>{e(m["band"])}</td>'
+            f'<td data-label="Milestone"><input type="text" data-f="label" value="{e(m["label"])}" maxlength="{milestones.MAX_LABEL}" aria-label="Milestone name"></td>'
+            f'<td data-label="Kind"><select data-f="kind" aria-label="Kind">{kinds}</select></td>'
+            f'<td data-label="Amount"><input type="number" min="0" step="any" inputmode="decimal" data-f="value" value="{value}" aria-label="Amount"></td>'
+            f'<td class="milestone-progress" data-label="Progress">{bar}<span class="muted">{label} complete</span></td><td class="milestone-when" data-label="When">{e(m["band"])}</td>'
             f'<td><button type="button" class="quiet small" data-remove-row aria-label="Remove milestone">Remove</button></td></tr>')
 
 
@@ -122,7 +120,7 @@ def milestones_block(rows: list[dict]) -> str:
     body = "".join(_milestone_row(r) for r in rows)
     return (f'<section class="block" data-milestones><div class="block-head"><h2>Milestones</h2>'
             f'<span class="hint">Dates are the middle path in today\'s rand, from the cautious and the past-decade views. Past returns, resampled; not a forecast.</span></div>'
-            f'<div class="table-wrap"><table class="data milestones-edit"><thead><tr><th>Milestone</th><th>Kind</th><th>Amount</th><th>Progress</th><th>When</th><th></th></tr></thead>'
+            f'<div class="table-wrap"><table class="data milestones-edit stack"><thead><tr><th>Milestone</th><th>Kind</th><th>Amount</th><th>Progress</th><th>When</th><th></th></tr></thead>'
             f'<tbody data-rows>{body}</tbody></table></div><template data-row-template>{_milestone_row(None)}</template>'
             f'<p class="actions"><button type="button" class="quiet" data-add-row>Add milestone</button> <button type="button" data-save-milestones>Save milestones</button> '
             f'<span class="hint" data-milestones-status></span></p></section>')

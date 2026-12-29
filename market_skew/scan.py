@@ -9,7 +9,7 @@ from pathlib import Path
 import pandas as pd
 
 from . import system
-from . import breaking_run, broker, earnings, expiries, fundamentals_run, funds, sentinel_run, fx, history, holdings, jse, levels_run, market, prediction, report, selection, store, swing_run
+from . import breaking_run, conviction_run, earnings, expiries, fundamentals_run, funds, sentinel_run, fx, history, holdings, jse, levels_run, market, prediction, report, selection, store, swing_run
 from .sectors import INDEXES, SECTOR_ETFS, VOL_INDEX
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -395,12 +395,14 @@ def run(limit: int = UNIVERSE, log=print) -> dict:
             _screened(conn, body, scored, date)
             lap("picks + counter-arguments + earnings dates")
             _swing(conn, body, close, date)
+            write_status(state="running", step="Conviction scores", done=0, total=0, stage=3, eta=conviction_run.MAX_SECONDS)
+            conviction_run.run(body, scored, close, volume, spots, log)
+            lap("conviction scores")
             body["predictions"] = _predict(body, close, date)  # after selection, so the picks get a range too
             lap("Google's prediction")
             body["earnings"] = _earnings(body)
             lap("earnings")
             store.save_report(conn, date, body["built_at"], body)
-            broker.safe_sync(conn, body, date, log)  # after the report is saved: it commits as it goes. Paper account only
         write_status(state="done", step=f"Report for {date} ready", done=len(symbols), total=len(symbols), date=date)
         log(f"report {date}: {body['with_skew']} of {body['universe']} names with skew, {len(failed)} failed, {body['seconds']}s")
         return body

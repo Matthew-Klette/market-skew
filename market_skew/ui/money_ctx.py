@@ -14,6 +14,11 @@ def closes(report: dict | None) -> dict:
     return out
 
 
+def sectors(report: dict | None) -> dict:
+    """Symbol to GICS sector from the last scan, for auto-classifying holdings by theme."""
+    return {s["symbol"]: s["sector"] for s in (report or {}).get("stocks") or [] if s.get("sector")}
+
+
 def sleeves(report: dict | None, prefs: dict, mine: list[dict] | None = None) -> dict:
     """Values, weights, drift and the plan lean for the current holdings."""
     mine = holdings_mod.load() if mine is None else mine
@@ -38,7 +43,8 @@ def page_ctx(report: dict | None, prefs: dict, amounts: dict, today: dt.date | N
     cash = amounts["tfsa"] + amounts["usd"]
     suggestion = rebalance.cash_flow(ctx["weights"]["values"], ctx["targets"], cash) if ctx["weights"]["weights"] else []
     return {**ctx, **goal_ctx.build(ctx, prefs, amounts, today), "inputs": inputs, "invested": cash, "cash": cash, "tfsa_monthly": amounts["tfsa"],
-            "today": today or dt.date.today(), "suggestion": suggestion, "note": rebalance.note(ctx["drift"])}
+            "today": today or dt.date.today(), "suggestion": suggestion, "note": rebalance.note(ctx["drift"]),
+            "sectors": sectors(report)}
 
 
 POSTS = ("/holdings", "/money", "/targets", "/goal", "/milestones")

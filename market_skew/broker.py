@@ -151,12 +151,23 @@ def session_for(clock: dict) -> str:
     return str(clock["timestamp"] if clock.get("is_open") else clock["next_open"])[:10]
 
 
-def fund(budget_usd: float, start_equity: float, equity: float, invested: float, waiting: float, cash: float) -> dict:
-    """The fund inside the big paper account: the budget plus whatever the account gained or lost since the start
-    (only this fund trades there). Spendable = that, less what is invested or waiting to be bought, never more than the
-    account's own cash."""
-    value = budget_usd + (equity - start_equity)
-    return {"value": value, "spendable": max(min(value - invested - waiting, cash), 0.0)}
+def fund(budget_usd: float, rows: list[dict], positions: dict[str, dict], waiting: float, cash: float) -> dict:
+    """The fund's value from its own trades only, ignoring other activity on the Alpaca account.
+    positions: {symbol: {market_value, qty, ...}} from Alpaca, filtered to only the fund's held symbols."""
+    realized = sum((t.get("exit_price") or 0) * (t.get("qty") or 0) - (t.get("buy_price") or 0) * (t.get("qty") or 0)
+                   for t in rows if t.get("state") == "closed" and t.get("exit_price") and t.get("buy_price"))
+    unrealized = 0.0
+    invested = 0.0
+    for t in rows:
+        if t.get("state") != "filled":
+            continue
+        pos = positions.get(t["symbol"])
+        cost = (t.get("buy_price") or 0) * (t.get("qty") or 0)
+        invested += cost
+        if pos:
+            unrealized += float(pos.get("market_value") or 0) - cost
+    value = budget_usd + realized + unrealized
+    return {"value": value, "spendable": max(min(value - invested - unrealized - waiting, cash), 0.0)}
 
 
 def plan(picks: list[dict], held: set[str], waiting: set[str], value: float, spendable: float, date: str,
@@ -415,7 +426,7 @@ def sync(conn, picks: list[dict], date: str, api: Client | None = None, today: s
     rows = trades(conn)
     waiting_rows = [t for t in rows if t["state"] == "waiting"]
     acct = api.account()
-    pot = fund(first["budget_usd"], first["equity"], float(acct["equity"]), float(acct.get("long_market_value") or 0),
+    pot = fund(first["budget_usd"], rows, held,
                sum((t["qty"] or 0) * (t["limit_price"] or 0) for t in waiting_rows), float(acct["cash"]))
     busy = set(held) | {t["symbol"] for t in rows if t["state"] in ("filled", "selling")}
     bought = 0

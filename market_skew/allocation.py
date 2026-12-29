@@ -14,10 +14,30 @@ Amounts are whole rand and add up to the input exactly (largest remainder).
 from . import costs, funds
 
 FUND_ORDER = funds.NEW_MONEY
-FUND_NAMES = funds.NAMES
+FUND_NAMES = {**funds.NAMES,
+              "VXUS": "Vanguard Total International Stock", "BND": "Vanguard Total Bond Market",
+              "VGT": "Vanguard Information Technology", "VYM": "Vanguard High Dividend Yield",
+              "JEPI": "JPMorgan Equity Premium Income", "VWO": "Vanguard FTSE Emerging Markets",
+              "VNQ": "Vanguard Real Estate (REITs)", "IAU": "iShares Gold Trust"}
 FLOOR, STOCK_CAP, PER_MONTH = 0.15, 0.30, 2
 MIN_LINE = 500  # rand; smaller pieces are folded into a bigger line
 WEIGHTS = {"add": 2.0, "wait": 1.0, "hold": 0.5}
+
+STRATEGIES = {
+    "signal": {"label": "Signal-tilted", "funds": ("QQQ", "SCHD", "VOO"),
+               "desc": "QQQ, SCHD and VOO, tilted by options flow. The original split."},
+    "safe": {"label": "Safe & broad", "funds": ("VOO", "VXUS", "BND", "SCHD"),
+             "desc": "US stocks, international, and bonds. Lower risk, steadier growth."},
+    "growth": {"label": "Best growth", "funds": ("QQQ", "VGT", "VOO"),
+               "desc": "Tech-heavy US funds for maximum upside. Higher risk."},
+    "income": {"label": "Dividend income", "funds": ("SCHD", "VYM", "JEPI", "VOO"),
+               "desc": "High-dividend funds that pay you while you hold."},
+    "global": {"label": "Global mix", "funds": ("VOO", "VXUS", "VWO"),
+               "desc": "US, international and emerging markets. True diversification."},
+    "balanced": {"label": "Balanced", "funds": ("VOO", "SCHD", "VNQ", "IAU", "BND"),
+                 "desc": "Stocks, dividends, real estate, gold, and bonds. All five asset classes."},
+}
+DEFAULT_STRATEGY = "signal"
 
 
 def _largest_remainder(shares: list[float], total: int) -> list[int]:
@@ -51,46 +71,55 @@ def _line(symbol: str, name: str, kind: str, rand: int, reason: str, rate: float
             "fee": cost["fee"], "invested": cost["invested"], "reason": reason}
 
 
-def _fund_shares(fund_signals: dict, stock_share: float, tilt: dict | None) -> list[float]:
-    """Each fund's share of the amount, in FUND_ORDER: its floor plus its part of what the signals tilt."""
-    weights = [WEIGHTS.get((fund_signals.get(s) or {}).get("timing"), WEIGHTS["wait"]) * (tilt or {}).get(s, 1.0) for s in FUND_ORDER]
-    pool = 1.0 - stock_share - FLOOR * len(FUND_ORDER)
-    return [FLOOR + pool * w / sum(weights) for w in weights]
+def _resolve_funds(strategy: str | None) -> tuple[str, ...]:
+    key = strategy if strategy in STRATEGIES else DEFAULT_STRATEGY
+    return STRATEGIES[key]["funds"]
+
+
+def _fund_shares(fund_signals: dict, stock_share: float, tilt: dict | None, fund_order: tuple[str, ...] | None = None) -> list[float]:
+    """Each fund's share of the amount: its floor plus its part of what the signals tilt."""
+    order = fund_order or FUND_ORDER
+    weights = [WEIGHTS.get((fund_signals.get(s) or {}).get("timing"), WEIGHTS["wait"]) * (tilt or {}).get(s, 1.0) for s in order]
+    floor = min(FLOOR, (1.0 - stock_share) / len(order))  # five funds plus stocks would need 105% at the full floor
+    pool = 1.0 - stock_share - floor * len(order)
+    return [floor + pool * w / sum(weights) for w in weights]
 
 
 def allocate(amount: float, fund_signals: dict, candidates: list[dict],
-             rate: float | None = None, tilt: dict | None = None) -> list[dict]:
+             rate: float | None = None, tilt: dict | None = None, strategy: str | None = None) -> list[dict]:
     """`tilt` (optional) multiplies a fund's signal weight, e.g. {"QQQ": 0.5, "VOO": 1.5} when drift says so (rebalance.tilt)."""
+    order = _resolve_funds(strategy)
     total = max(int(round(float(amount))), 0)
     stocks = list(candidates)[:PER_MONTH]
     stock_share = STOCK_CAP if stocks else 0.0
-    fund_shares = _fund_shares(fund_signals, stock_share, tilt)
+    fund_shares = _fund_shares(fund_signals, stock_share, tilt, order)
     stock_shares = [stock_share / len(stocks)] * len(stocks) if stocks else []
     rands = _largest_remainder(fund_shares + stock_shares, total)
-    lines = [_line(s, FUND_NAMES[s], "fund", r, _fund_reason(fund_signals.get(s)), rate)
-             for s, r in zip(FUND_ORDER, rands)]
+    lines = [_line(s, FUND_NAMES.get(s, s), "fund", r, _fund_reason(fund_signals.get(s)), rate)
+             for s, r in zip(order, rands)]
     lines += [_line(p["symbol"], p.get("name") or p["symbol"], "stock", r, _stock_reason(p), rate)
-              for p, r in zip(stocks, rands[len(FUND_ORDER):])]
+              for p, r in zip(stocks, rands[len(order):])]
     return lines
 
 
 def allocate_whole(amount: float, fund_signals: dict, candidates: list[dict],
-                   rate: float | None = None, tilt: dict | None = None) -> list[dict]:
+                   rate: float | None = None, tilt: dict | None = None, strategy: str | None = None) -> list[dict]:
     """allocate(), with no line under MIN_LINE (one line when the whole amount is smaller than that). Empty for zero."""
+    order = _resolve_funds(strategy)
     total = max(int(round(float(amount))), 0)
     if not total:
         return []
-    lines = allocate(total, fund_signals, candidates, rate, tilt)
+    lines = allocate(total, fund_signals, candidates, rate, tilt, strategy)
     if any(x["kind"] == "stock" and x["rand"] < MIN_LINE for x in lines):
-        lines = allocate(total, fund_signals, [], rate, tilt)
+        lines = allocate(total, fund_signals, [], rate, tilt, strategy)
     if min(x["rand"] for x in lines) >= MIN_LINE:
         return lines
-    stocks = [x for x in lines if x["kind"] == "stock"]  # each is already big enough; only the funds fold together
+    stocks = [x for x in lines if x["kind"] == "stock"]
     left = total - sum(x["rand"] for x in stocks)
-    keep = dict(zip(FUND_ORDER, _fund_shares(fund_signals, STOCK_CAP if stocks else 0.0, tilt)))
+    keep = dict(zip(order, _fund_shares(fund_signals, STOCK_CAP if stocks else 0.0, tilt, order)))
     while True:
         rands = _largest_remainder([w / sum(keep.values()) for w in keep.values()], left)
         if len(keep) == 1 or min(rands) >= MIN_LINE:
             break
-        keep.pop(min(keep, key=keep.get))
-    return [_line(s, FUND_NAMES[s], "fund", r, _fund_reason(fund_signals.get(s)), rate) for s, r in zip(keep, rands)] + stocks
+        keep.pop(min(keep, key=lambda s: (keep[s], s == "VOO")))  # a tie keeps the broadest fund
+    return [_line(s, FUND_NAMES.get(s, s), "fund", r, _fund_reason(fund_signals.get(s)), rate) for s, r in zip(keep, rands)] + stocks

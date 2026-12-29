@@ -33,7 +33,9 @@ installs the new version first (`market_skew/updater.py`). So every push to `mai
 
 - Tests: `.venv/bin/python -m pytest -q tests`
 - Never commit `config/prefs.json`, `config/holdings.json`, `config/watchlist.txt`, `config/excluded.txt`,
-  `config/local.env` or `data/`. They are personal. The `*.example.*` files are the shipped defaults.
+  `config/radar.json`, `config/local.env` or `data/`. They are personal. The `*.example.*` files are the shipped defaults.
+- `config/radar.json` (optional, gitignored) holds stocks to watch with thesis, buy triggers and risk notes.
+  It renders as the Radar section below the Research board. Module: `market_skew/radar.py`, view: `market_skew/ui/radar_view.py`.
 - `config/local.env` (optional, gitignored) holds `KEY=VALUE` lines read at startup, e.g. `MARKET_SKEW_FORECASTER` and
   `MARKET_SKEW_FORECASTER_PYTHON` to point at a predictor installed elsewhere.
 - The user-visible name for the company score is "Quality score"; the internal module is still `sentinel`.

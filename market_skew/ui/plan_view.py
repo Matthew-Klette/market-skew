@@ -3,13 +3,9 @@ typed on the first screen (home_view); these tables only show it."""
 import datetime as dt
 
 from .. import allocation, costs
-from .fmt import e
+from .fmt import day, e, in_dollars, rand
 
 DEFAULT_AMOUNTS = {"tfsa": 0.0, "usd": 0.0}   # nothing is assumed: a fresh install asks on the first screen
-
-
-def rand(value: float) -> str:
-    return f"R{value:,.0f}"
 
 
 def dollars(value: float, rate: float | None) -> str:
@@ -24,14 +20,19 @@ def usd_lines(report: dict, amount: float, rate: float | None) -> list[dict]:
     return allocation.allocate_whole(amount, report.get("funds") or {}, picks, rate, tilt=report.get("drift_tilt"))
 
 
+def _dollar_cell(value: float, rate: float | None) -> str:
+    """The extra dollar column, left out when the whole page is in dollars already."""
+    return "" if in_dollars() else f"<td>{dollars(value, rate)}</td>"
+
+
 def usd_body(lines: list[dict], rate: float | None) -> str:
     """The rows of the USD table (lines plus a total)."""
     rows = "".join(
         f'<tr><td class="line-name"><b>{e(x["symbol"])}</b> <span class="muted">{e(x["name"])}</span>'
-        f'<div class="line-why">{e(x["reason"])}</div></td><td>{rand(x["rand"])}</td><td>{dollars(x["rand"], rate)}</td>'
+        f'<div class="line-why">{e(x["reason"])}</div></td><td>{rand(x["rand"])}</td>{_dollar_cell(x["rand"], rate)}'
         f'<td>{rand(x["fee"])}</td><td>{rand(x["invested"])}</td></tr>' for x in lines)
     total, fee, net = sum(x["rand"] for x in lines), sum(x["fee"] for x in lines), sum(x["invested"] for x in lines)
-    return (rows + f'<tr class="total"><td><b>Total</b></td><td>{rand(total)}</td><td>{dollars(total, rate)}</td>'
+    return (rows + f'<tr class="total"><td><b>Total</b></td><td>{rand(total)}</td>{_dollar_cell(total, rate)}'
             f'<td>{rand(fee)}</td><td>{rand(net)}</td></tr>')
 
 
@@ -62,6 +63,13 @@ def _cost_note(line_kind: str) -> str:
             f"then about {costs.RATES['usd_buy'] * 100:.2f}% a buy (0.25% brokerage + 0.31% clearing, plus 15% VAT).")
 
 
+def _fund_names(strategy: str | None) -> str:
+    chosen = allocation.STRATEGIES.get(strategy) or allocation.STRATEGIES[allocation.DEFAULT_STRATEGY]
+    *first, last = chosen["funds"]
+    share = f"about {(1 - allocation.STOCK_CAP) / len(chosen['funds']) * 100:.0f}%" if allocation.FLOOR * len(chosen["funds"]) + allocation.STOCK_CAP > 1 else f"at least {allocation.FLOOR * 100:.0f}%"
+    return f"You picked {e(chosen['label'])}, so {', '.join(first)} and {last} each get {share}{" when there are Picks to buy" if "about" in share else ""}."
+
+
 def plan(amounts: dict, report: dict, rate: float | None, jse: dict) -> str:
     tfsa_amt, usd_amt = float(amounts["tfsa"]), float(amounts["usd"])
     tfsa, usd = costs.tfsa_line(tfsa_amt), costs.usd_line(usd_amt)
@@ -76,7 +84,7 @@ def plan(amounts: dict, report: dict, rate: float | None, jse: dict) -> str:
     if not rate:
         rate_txt = "The rand rate comes at the next scan, so dollar amounts are hidden until then."
     elif stale:
-        rate_txt = f"At the last known rate of R{rate:,.2f} to the dollar (ECB, via Frankfurter, {e(when)})."
+        rate_txt = f"At the last known rate of R{rate:,.2f} to the dollar (ECB, via Frankfurter, {e(day(when))})."
     else:
         rate_txt = f"At today's rate of R{rate:,.2f} to the dollar (ECB, via Frankfurter)."
     return f"""<section class="block plan">
@@ -85,11 +93,11 @@ def plan(amounts: dict, report: dict, rate: float | None, jse: dict) -> str:
 <div class="table-wrap"><table class="data split" data-block="tfsa">{_head(False)}<tbody>{tfsa_rows}{_total(tfsa_amt, tfsa, rate, False)}</tbody></table></div>
 <p class="hint">{_cost_note("tfsa")}</p>
 <h3 class="plan-sub">USD account <span class="muted">paid in rand, converted to dollars</span></h3>
-<div class="table-wrap"><table class="data split" data-block="usd">{_head(True)}<tbody>{usd_body(lines, rate)}</tbody></table></div>
+<div class="table-wrap"><table class="data split" data-block="usd">{_head(not in_dollars())}<tbody>{usd_body(lines, rate)}</tbody></table></div>
 <p class="hint">{rate_txt} {_cost_note("usd")}</p>
 <p class="hint">EasyEquities Thrive also charges R{costs.THRIVE_MONTHLY_FEE} a month, whatever you buy.</p>
 {f'<p class="prose drift-note"><b>{e(report["drift_note"])}</b> <a href="/money">See your split</a></p>' if report.get("drift_note") else ""}
-<p class="prose"><b>How the USD money is split:</b> QQQ, SCHD and VOO each get at least 15%. What's left above that leans towards
+<p class="prose"><b>How the USD money is split:</b> {_fund_names(report.get("strategy"))} {"With no Picks in the split, what's left" if "about" in _fund_names(report.get("strategy")) else "What's left above that"} leans towards
 the funds whose options signal says it's a good time to add. Single stocks (your Picks, top two)
 get 30%, and that money goes back to the funds when nothing qualifies or single stocks are switched off. No line is under R{allocation.MIN_LINE}: smaller pieces
 join a bigger one. VOOG gets nothing new. Put money in every month,

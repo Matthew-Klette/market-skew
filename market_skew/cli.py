@@ -75,7 +75,6 @@ def cmd_picks(_args) -> int:
         store.drop_unselected(conn, body["date"], [t["symbol"] for t in body["swing"]])
         body["swing_record"] = swing_run.update(conn, body["date"], body["swing"])
         store.save_report(conn, body["date"], body["built_at"], body)
-        broker.safe_sync(conn, body, body["date"])
     print("Picks:" + ("" if body["swing"] else f" none pass (Quality score {gate.HIS_WAY_MIN}+ and not Thin, a Contrarian Bid, not within 7 days of earnings); the 30% stock slice goes to the funds"))
     for t in body["swing"]:
         print(f"  {t['symbol']:6} entry ${t['entry']:,.2f}  stop ${t['stop']:,.2f}  target ${t['target']:,.2f}  {t['reasons'][0]}")
